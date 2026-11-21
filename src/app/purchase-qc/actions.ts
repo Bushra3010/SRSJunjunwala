@@ -44,15 +44,13 @@ export async function savePurchaseQc(fd: FormData) {
   if (!parsed.success) back(path, { error: parsed.error.issues[0]?.message ?? "Check the entry" });
   const e = parsed.data;
   if (e.passed + e.rejected <= 0) back(path, { error: "Enter the number of bags (passed and rejected)" });
-  if (intent === "submit" && !optStr(fd, "supplier_id")) back(path, { error: "Choose the party (or the sauda)" });
   if (intent === "submit" && !optStr(fd, "location_id")) back(path, { error: "Choose the unloading location" });
 
   const supabase = await createClient();
   const { error: hErr } = await supabase
     .from("qc_inbound")
     .update({
-      supplier_id: optStr(fd, "supplier_id"),
-      broker_id: optStr(fd, "broker_id"),
+      // Party and broker come from the weighbridge entry / the sauda, not from QC.
       location_id: optStr(fd, "location_id"),
       bag_status: e.bag_status,
       claim_details: optStr(fd, "claim_details"),

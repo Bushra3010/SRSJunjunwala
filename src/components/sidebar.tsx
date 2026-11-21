@@ -120,6 +120,7 @@ const SHORTCUTS: { key: NavKey; href: string; label: string; dot: string }[] = [
   { key: "weighbridge", href: "/weighbridge?tab=exceptions", label: "Ticket exceptions", dot: "#d10b0b" },
   { key: "qc", href: "/qc", label: "QC work queue", dot: "#0a8f44" },
   { key: "qc", href: "/purchase-qc", label: "Purchase QC (phone)", dot: "#13284b" },
+  { key: "qc", href: "/sales-qc", label: "Sales QC (phone)", dot: "#c08a24" },
   { key: "weighbridge", href: "/weighbridge?tab=cycles", label: "RST cycles", dot: "#d8a242" },
   { key: "processing", href: "/production/trace", label: "Trace a batch", dot: "#3e6fc0" },
 ];

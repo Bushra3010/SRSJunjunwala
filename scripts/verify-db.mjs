@@ -161,13 +161,83 @@ async function main() {
   await as(users.weighbridge_operator, (tx) => tx.query("select public.complete_weighing($1, null, 12480)", [t1.id]));
   await as(users.qc_head, (tx) => tx.query("select public.post_qc_inbound($1)", [qcId]));
   const lines = await as(users.qc_head, (tx) => all(tx, "select * from public.qc_inbound_lines where qc_id = $1 order by line_no", [qcId]));
-  // net 16060; line1 = 16060*200/300 = 10706.67; rejected = 107.07; moisture (15-14)% of 10599.60 = 106.00; accepted 10493.60
-  check("line 1 accepted kg computed", Number(lines[0].accepted_kg) === 10493.6, lines[0].accepted_kg);
+  // net 16060; line1 = 16060*200/300 = 10706.67. Rejected bags and moisture are recorded
+  // but never taken off the weight, so accepted = the full weighbridge share.
+  check("line 1 accepted kg is the full weighbridge share", Number(lines[0].accepted_kg) === 10706.67, lines[0].accepted_kg);
+  check("rejected kg recorded but not deducted",
+    Number(lines[0].rejected_kg) === 107.07 && Number(lines[0].accepted_kg) === Number(lines[0].line_net_kg),
+    `${lines[0].rejected_kg} / ${lines[0].accepted_kg} vs ${lines[0].line_net_kg}`);
+  check("moisture kg recorded but not deducted",
+    Number(lines[0].moisture_deduction_kg) === 107.07 && Number(lines[0].accepted_kg) === Number(lines[0].line_net_kg),
+    lines[0].moisture_deduction_kg);
   check("line 2 no moisture deduction", Number(lines[1].moisture_deduction_kg) === 0 && Number(lines[1].accepted_kg) === 5353.33, lines[1].accepted_kg);
   const bal = await as(users.commercial, (tx) => all(tx, "select * from public.po_line_balances where po_id = $1 order by line_no", [po.id]));
-  check("PO balance reduced", Number(bal[0].remaining_kg) === 20000 - 10493.6, bal[0].remaining_kg);
+  check("PO balance reduced", Number(bal[0].remaining_kg) === 20000 - 10706.67, bal[0].remaining_kg);
   const stock = await as(users.qc_head, (tx) => one(tx, "select sum(on_hand_kg) as kg from public.stock_balances"));
-  check("stock receipt posted", Number(stock.kg) === 10493.6 + 5353.33, stock.kg);
+  // The whole weighbridge net reaches stock: 10706.67 + 5353.33 = 16060, the ticket net exactly.
+  check("stock receipt equals the weighbridge net", Number(stock.kg) === 16060, stock.kg);
+  console.log("\nParty, broker and sauda come from the weighbridge ticket");
+  {
+    // The QC form no longer asks for the party, so a truck captured without one
+    // must be stopped at submit rather than reaching a slip with no party.
+    const po2 = await as(users.commercial, async (tx) => {
+      const p = await one(tx, "insert into public.purchase_orders (plant_id, supplier_id, broker_id) values ($1, $2, null) returning *", [PLANT, party["Green Leaf Traders"]]);
+      await tx.query("insert into public.po_lines (po_id, line_no, variety_id, ordered_kg, rate_per_qtl) values ($1, 1, $2, 50000, 2000)", [p.id, ids.IR64]);
+      return p;
+    });
+    const poLine2 = await as(users.commercial, (tx) => one(tx, "select * from public.po_lines where po_id = $1", [po2.id]));
+
+    const tp = await as(users.weighbridge_operator, (tx) =>
+      one(tx, `insert into public.weighbridge_tickets (plant_id, rst, vehicle_no, direction, gross_kg, weighed_at, party_id, broker_id, po_line_id)
+               values ($1, 771, 'UP 80 QQ 1111', 'inbound', 20000, now(), $2, null, $3) returning *`, [PLANT, party["Green Leaf Traders"], poLine2.id]));
+    check("ticket carries the party and the sauda", tp.party_id === party["Green Leaf Traders"] && tp.po_line_id === poLine2.id);
+
+    const qcId2 = (await as(users.qc_unloading, (tx) => one(tx, "select public.start_qc_inbound($1) as id", [tp.id]))).id;
+    const qcRow = await as(users.qc_unloading, (tx) => one(tx, "select * from public.qc_inbound where id = $1", [qcId2]));
+    check("starting QC copies the party from the ticket", qcRow.supplier_id === party["Green Leaf Traders"], qcRow.supplier_id);
+
+    // The whole point of the fix: this submit used to fail with "Supplier is required".
+    await as(users.qc_unloading, async (tx) => {
+      await tx.query("update public.qc_inbound set location_id = $2 where id = $1", [qcId2, loc["YARD-A"]]);
+      await tx.query(`insert into public.qc_inbound_lines (qc_id, line_no, variety_id, po_line_id, moisture_pct, sacks_received, rejected_bags)
+                      values ($1, 1, $2, $3, 13, 400, 0)`, [qcId2, ids.IR64, poLine2.id]);
+      await tx.query("select public.submit_qc_inbound($1)", [qcId2]);
+    });
+    const submitted = await as(users.qc_head, (tx) => one(tx, "select status from public.qc_inbound where id = $1", [qcId2]));
+    check("QC submits without the operator choosing a party", submitted.status === "submitted", submitted.status);
+
+    await as(users.weighbridge_operator, (tx) => tx.query("select public.complete_weighing($1, null, 5000)", [tp.id]));
+    await as(users.qc_head, (tx) => tx.query("select public.post_qc_inbound($1)", [qcId2]));
+    const slip2 = await one(db, "select * from public.purchase_slips where qc_id = $1", [qcId2]);
+    check("the slip takes the party and the sauda rate from the ticket",
+      slip2.party_id === party["Green Leaf Traders"] && Number(slip2.rate_per_qtl) === 2000 && Number(slip2.net_kg) === 15000,
+      JSON.stringify([slip2.party_id, slip2.rate_per_qtl, slip2.net_kg]));
+
+    // Put the stock back: the production checks further down start from zero.
+    await as(users.qc_head, (tx) => tx.query("select public.reverse_qc_inbound($1, 'test fixture cleanup')", [qcId2]));
+
+    // A truck with no party must not slip through.
+    const tn = await as(users.weighbridge_operator, (tx) =>
+      one(tx, `insert into public.weighbridge_tickets (plant_id, rst, vehicle_no, direction, gross_kg, weighed_at)
+               values ($1, 772, 'UP 80 QQ 2222', 'inbound', 20000, now()) returning *`, [PLANT]));
+    const qcId3 = (await as(users.qc_unloading, (tx) => one(tx, "select public.start_qc_inbound($1) as id", [tn.id]))).id;
+    await as(users.qc_unloading, async (tx) => {
+      await tx.query("update public.qc_inbound set location_id = $2 where id = $1", [qcId3, loc["YARD-A"]]);
+      await tx.query(`insert into public.qc_inbound_lines (qc_id, line_no, variety_id, moisture_pct, sacks_received)
+                      values ($1, 1, $2, 13, 100)`, [qcId3, ids.IR64]);
+    });
+    await expectError("a truck with no party still cannot be submitted", users.qc_unloading,
+      (tx) => tx.query("select public.submit_qc_inbound($1)", [qcId3]), /Supplier is required/);
+
+    // The weighbridge can correct it afterwards, and an open QC draft follows.
+    await as(users.weighbridge_operator, (tx) =>
+      tx.query("select public.set_ticket_parties($1, $2, null, null)", [tn.id, party["Green Leaf Traders"]]));
+    const fixed = await as(users.qc_unloading, (tx) => one(tx, "select supplier_id from public.qc_inbound where id = $1", [qcId3]));
+    check("correcting the ticket updates the open QC draft", fixed.supplier_id === party["Green Leaf Traders"], fixed.supplier_id);
+    await expectError("QC cannot set the party itself", users.qc_unloading,
+      (tx) => tx.query("select public.set_ticket_parties($1, $2, null, null)", [tn.id, party["Kaveri Agro Farms"]]), /PERMISSION_DENIED/);
+  }
+
   await expectError("posted lines are locked", users.admin,
     (tx) => tx.query("update public.qc_inbound_lines set moisture_pct = 10 where qc_id = $1", [qcId]), /only be changed while/);
   const del = await as(users.admin, (tx) => tx.query("delete from public.stock_movements"));
@@ -839,8 +909,11 @@ async function main() {
     await expectError("slip cannot be finalised while Khad is pending", users.accountant,
       (tx) => tx.query("select public.finalize_purchase_slip($1)", [S.id]), /Khad/);
     await expectError("an unloading QC operator cannot enter Khad", users.qc_unloading,
-      (tx) => tx.query("select public.enter_slip_deduction($1, 1)", [L.khad.id]), /PERMISSION_DENIED|not found/);
-    await as(users.management, (tx) => tx.query("select public.enter_slip_deduction($1, 1, 'next day')", [L.khad.id]));
+      (tx) => tx.query("select public.set_slip_khad($1, 9)", [S.id]), /PERMISSION_DENIED/);
+    await expectError("Khad cannot be typed as a rate on the line", users.accountant,
+      (tx) => tx.query("select public.enter_slip_deduction($1, 1)", [L.khad.id]), /khad reading/);
+    // 9% khad: 8% is free, so 1 point above the band = 1% of the amount.
+    await as(users.management, (tx) => tx.query("select public.set_slip_khad($1, 9, 'next day')", [S.id]));
     S = await slipOf(users.accountant);
     L = await linesOf(users.accountant, S.id);
     const amt = (c) => Number(L[c]?.amount);
@@ -849,6 +922,15 @@ async function main() {
       amt("dhalta") === 2395 && Number(L.dhalta.rate) === 1 && amt("brokerage") === 771 && amt("claim") === 950 &&
       amt("unloading") === 1101 && amt("tds") === 239 && amt("rtgs") === 200, JSON.stringify(Object.values(L).map((l) => [l.code, l.rate, l.amount])));
     check("net payable 226149 (as on the paper slip)", Number(S.net_payable) === 226149, S.net_payable);
+    check("khad reading stored on the slip", Number(S.khad_pct) === 9, S.khad_pct);
+
+    // Khad bands: free up to 8%, then 1% of the amount per point.
+    const kp = async (k, free = 8, per = 1) => (await one(db, "select public.slip_khad_pct($1, $2::jsonb) as p",
+      [k, JSON.stringify({ khad_free_pct: free, khad_per_point: per })])).p;
+    check("khad 8% is free", Number(await kp(8)) === 0 && Number(await kp(5)) === 0);
+    check("khad 9% = 1%, 10% = 2%, 12.5% = 4.5%",
+      Number(await kp(9)) === 1 && Number(await kp(10)) === 2 && Number(await kp(12.5)) === 4.5);
+    check("khad not yet read is null", (await kp(null)) === null);
 
     // Moisture bands.
     const mp = async (m, prog, pass = 16) => Number((await one(db, "select public.slip_moisture_pct($1, $2::jsonb) as p",
@@ -948,9 +1030,8 @@ async function main() {
     });
     await as(users.qc_head, (tx) => tx.query("select public.post_qc_inbound($1)", [qid]));
     const slip = await one(db, "select * from public.purchase_slips where qc_id = $1", [qid]);
-    const khad = await one(db, "select id from public.purchase_slip_lines where slip_id = $1 and code = 'khad'", [slip.id]);
     await as(users.accountant, async (tx) => {
-      await tx.query("select public.enter_slip_deduction($1, 0)", [khad.id]);
+      await tx.query("select public.set_slip_khad($1, 0)", [slip.id]);
       await tx.query("select public.finalize_purchase_slip($1)", [slip.id]);
       await tx.query("select public.pay_purchase_slip($1, $2, 'RTGS', 'UTR777', current_date)", [slip.id, bank3]);
     });

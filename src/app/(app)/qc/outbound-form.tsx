@@ -166,7 +166,7 @@ export function OutboundForm({
                 <td colSpan={3}>Total</td>
                 <td>{lines.reduce((s, l) => s + (Number(l.bags) || 0), 0)}</td>
                 <td colSpan={2} />
-                <td className="num">{total.toLocaleString("en-IN")} kg</td>
+                <td className="num">{(total / 100).toFixed(2)} q</td>
                 <td colSpan={2} />
               </tr>
             </tbody>
@@ -177,11 +177,11 @@ export function OutboundForm({
             <span className="text-slate-500">Gross weight not recorded yet — compare with the weighbridge net after loading.</span>
           ) : diffPct !== null && Math.abs(diffPct) > tolerancePct ? (
             <span className="font-medium text-amber-700">
-              Loaded {total.toLocaleString("en-IN")} kg vs weighbridge net {netKg.toLocaleString("en-IN")} kg ({diffPct.toFixed(1)}%) — check bag
+              Loaded {(total / 100).toFixed(2)} q vs weighbridge net {(netKg / 100).toFixed(2)} q ({diffPct.toFixed(1)}%) — check bag
               counts or weights.
             </span>
           ) : (
-            <span className="text-emerald-700">Matches weighbridge net {netKg.toLocaleString("en-IN")} kg within {tolerancePct}%.</span>
+            <span className="text-emerald-700">Matches weighbridge net {(netKg / 100).toFixed(2)} q within {tolerancePct}%.</span>
           )}
         </div>
       </div>

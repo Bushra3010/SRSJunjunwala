@@ -13,7 +13,7 @@ import { dateTime, todayIST } from "@/lib/format";
 import { SLIP_SELECT, STATUS_TONE, rs, waPhone, type Slip, type SlipLine } from "@/lib/slips";
 import { slipLink } from "@/lib/slips-server";
 import { whatsappConfigured } from "@/lib/whatsapp";
-import { cancelSlip, enterDeduction, finalizeSlip, openWhatsApp, paySlip, rebuildSlip, saveSlip, sendSlipAuto } from "../actions";
+import { cancelSlip, enterDeduction, finalizeSlip, openWhatsApp, paySlip, rebuildSlip, saveSlip, sendSlipAuto, setKhad } from "../actions";
 import { SlipEditor } from "../slip-editor";
 
 export const metadata = { title: "Purchase slip · SRS Factory" };
@@ -49,6 +49,11 @@ export default async function SlipPage({ params, searchParams }: { params: Promi
     return slip.status === "draft" && !!t?.entered_later && (t.entry_roles as string[]).includes(profile.role);
   };
   const laterLines = lines.filter((l) => canEnter(l));
+
+  // The slip keeps the khad settings it was built with, so an older slip keeps its own band.
+  const slipParams = (slip.params ?? {}) as Record<string, unknown>;
+  const khadFree = Number(slipParams.khad_free_pct ?? 8);
+  const khadPerPoint = Number(slipParams.khad_per_point ?? 1);
 
   if (sp.edit && canEdit && (slip.status === "draft" || slip.status === "final")) {
     const [parties, brokers, locations] = await Promise.all([
@@ -110,18 +115,47 @@ export default async function SlipPage({ params, searchParams }: { params: Promi
           {laterLines.length > 0 && (
             <Card tone="#c08a24" title="Entered after unloading">
               <div className="space-y-3 p-4">
-                {laterLines.map((l) => (
-                  <form key={l.id} action={enterDeduction} className="grid grid-cols-[1fr_auto] items-end gap-2">
-                    <input type="hidden" name="id" value={id} />
-                    <input type="hidden" name="line_id" value={l.id} />
-                    <label className="label">
-                      {l.label} {l.basis === "percent" ? "%" : l.basis === "flat" ? "₹" : l.basis === "per_qtl" ? "₹ per q" : ""}
-                      {l.pending && <span className="ml-1 rounded bg-[#fdecec] px-1.5 text-[11px] text-[#a11a1a]">pending</span>}
-                      <input name="rate" type="number" min="0" step="0.001" required className="input mt-1" defaultValue={l.rate ?? ""} placeholder="0 if none" />
-                    </label>
-                    <button className="btn-accent">Save</button>
-                  </form>
-                ))}
+                {laterLines.map((l) =>
+                  // Khad is a reading, not a rate: the free band and the per-point
+                  // rate are applied in the database, so the slip keeps the reading.
+                  l.basis === "khad" ? (
+                    <form key={l.id} action={setKhad} className="grid grid-cols-[1fr_auto] items-end gap-2">
+                      <input type="hidden" name="id" value={id} />
+                      {slip.status !== "draft" && <input type="hidden" name="reason" value="Khad corrected" />}
+                      <label className="label">
+                        {l.label} reading %
+                        {l.pending && <span className="ml-1 rounded bg-[#fdecec] px-1.5 text-[11px] text-[#a11a1a]">pending</span>}
+                        <input
+                          name="khad_pct"
+                          type="number"
+                          min="0"
+                          max="100"
+                          step="0.01"
+                          required
+                          className="input mt-1"
+                          defaultValue={slip.khad_pct ?? ""}
+                          placeholder="0 if none"
+                        />
+                      </label>
+                      <button className="btn-accent">Save</button>
+                      <p className="col-span-2 text-xs text-muted">
+                        Up to {khadFree}% no deduction, then {khadPerPoint}% of the amount per point.
+                        {slip.khad_pct != null && ` Reading ${slip.khad_pct}% → ${l.rate ?? 0}% = ₹${rs(l.amount)}.`}
+                      </p>
+                    </form>
+                  ) : (
+                    <form key={l.id} action={enterDeduction} className="grid grid-cols-[1fr_auto] items-end gap-2">
+                      <input type="hidden" name="id" value={id} />
+                      <input type="hidden" name="line_id" value={l.id} />
+                      <label className="label">
+                        {l.label} {l.basis === "percent" ? "%" : l.basis === "flat" ? "₹" : l.basis === "per_qtl" ? "₹ per q" : ""}
+                        {l.pending && <span className="ml-1 rounded bg-[#fdecec] px-1.5 text-[11px] text-[#a11a1a]">pending</span>}
+                        <input name="rate" type="number" min="0" step="0.001" required className="input mt-1" defaultValue={l.rate ?? ""} placeholder="0 if none" />
+                      </label>
+                      <button className="btn-accent">Save</button>
+                    </form>
+                  ),
+                )}
                 <p className="text-xs text-muted">Who may fill these in is set per deduction in Slip parameters.</p>
               </div>
             </Card>

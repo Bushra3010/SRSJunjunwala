@@ -5,7 +5,8 @@ import { TICKET_CAPTURERS, TICKET_RESOLVERS } from "@/lib/roles";
 import { AdminDelete } from "@/components/admin-delete";
 import { deleteTruck } from "@/lib/admin-delete-actions";
 import { Badge, Card, Empty, Field, Flash, Note, PageHeader, StatusBadge, Tabs } from "@/components/ui";
-import { date, dateTime, kg, num, startOfTodayIST } from "@/lib/format";
+import { date, dateTime, wt, wtNum, startOfTodayIST } from "@/lib/format";
+import { WeightInput } from "@/components/weight-input";
 import type { Ticket } from "@/lib/types";
 import { acceptTicket, cancelTicket, completeWeighing, startCycle } from "./actions";
 
@@ -169,9 +170,9 @@ async function Register({ sp, tab, openCycleId, qs }: { sp: SP; tab: string; ope
                 <th>Permanent ID</th>
                 <th>Vehicle</th>
                 <th>Dir.</th>
-                <th className="num">Gross (kg)</th>
-                <th className="num">Tare (kg)</th>
-                <th className="num">Net (kg)</th>
+                <th className="num">Gross (q)</th>
+                <th className="num">Tare (q)</th>
+                <th className="num">Net (q)</th>
                 <th>Weighed</th>
                 <th>Status</th>
               </tr>
@@ -188,9 +189,9 @@ async function Register({ sp, tab, openCycleId, qs }: { sp: SP; tab: string; ope
                   <td className="font-mono text-xs">{t.pid}</td>
                   <td className="whitespace-nowrap">{t.vehicle_no}</td>
                   <td>{t.direction === "inbound" ? "In" : "Out"}</td>
-                  <td className="num">{num(t.gross_kg)}</td>
-                  <td className="num">{num(t.tare_kg)}</td>
-                  <td className="num font-medium">{num(t.net_kg)}</td>
+                  <td className="num">{wtNum(t.gross_kg)}</td>
+                  <td className="num">{wtNum(t.tare_kg)}</td>
+                  <td className="num font-medium">{wtNum(t.net_kg)}</td>
                   <td className="whitespace-nowrap text-xs text-slate-500">{dateTime(t.weighed_at)}</td>
                   <td>
                     <StatusBadge status={t.status} />
@@ -292,15 +293,15 @@ async function TicketDetail({ id, closeHref }: { id: string; closeHref: string }
         <div className="grid grid-cols-3 divide-x divide-slate-200 rounded-lg bg-slate-50 text-center">
           <div className="p-3">
             <div className="text-xs text-slate-500">Gross</div>
-            <div className="font-semibold">{kg(t.gross_kg)}</div>
+            <div className="font-semibold">{wt(t.gross_kg)}</div>
           </div>
           <div className="p-3">
             <div className="text-xs text-slate-500">Tare</div>
-            <div className="font-semibold">{kg(t.tare_kg)}</div>
+            <div className="font-semibold">{wt(t.tare_kg)}</div>
           </div>
           <div className="p-3">
             <div className="text-xs text-slate-500">Net</div>
-            <div className="font-semibold">{kg(t.net_kg)}</div>
+            <div className="font-semibold">{wt(t.net_kg)}</div>
           </div>
         </div>
 
@@ -308,9 +309,9 @@ async function TicketDetail({ id, closeHref }: { id: string; closeHref: string }
           <form action={completeWeighing} className="space-y-2 rounded-lg border border-slate-200 p-3">
             <input type="hidden" name="id" value={t.id} />
             <div className="text-sm font-medium">Record second weighing</div>
-            <div className="flex gap-2">
-              {t.gross_kg === null && <input name="gross_kg" type="number" step="0.01" min="0" placeholder="Gross kg" className="input" required />}
-              {t.tare_kg === null && <input name="tare_kg" type="number" step="0.01" min="0" placeholder="Tare kg" className="input" required />}
+            <div className="flex items-end gap-2">
+              {t.gross_kg === null && <WeightInput id={`g-${t.id}`} name="gross_kg" label="Gross" required />}
+              {t.tare_kg === null && <WeightInput id={`t-${t.id}`} name="tare_kg" label="Tare" required />}
               <button className="btn-primary">Save</button>
             </div>
           </form>

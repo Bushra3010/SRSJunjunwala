@@ -187,7 +187,7 @@ export function InboundForm({
                     <td className="w-24">
                       <input className="input" aria-label={`Rejected line ${i + 1}`} type="number" min="0" step="1" inputMode="numeric" value={l.rejected_bags} onChange={(e) => update(i, { rejected_bags: e.target.value })} />
                     </td>
-                    <td className="num text-slate-600">{preview[i] != null ? `${preview[i]!.toLocaleString("en-IN", { maximumFractionDigits: 0 })} kg` : "—"}</td>
+                    <td className="num text-slate-600">{preview[i] != null ? `${(preview[i]! / 100).toFixed(2)} q` : "—"}</td>
                     <td>
                       {lines.length > 1 && (
                         <button type="button" className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600" aria-label={`Remove line ${i + 1}`} onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>
@@ -205,7 +205,7 @@ export function InboundForm({
                 <td>{lines.reduce((s, l) => s + (Number(l.rejected_bags) || 0), 0)}</td>
                 <td className="num">
                   {preview.every((p) => p != null)
-                    ? `${preview.reduce((s, p) => s + (p ?? 0), 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })} kg`
+                    ? `${(preview.reduce((s, p) => s + (p ?? 0), 0) / 100).toFixed(2)} q`
                     : "—"}
                 </td>
                 <td />

@@ -2,7 +2,7 @@ import Link from "next/link";
 import { ArrowDownToLine, ArrowUpFromLine, Boxes, TrendingUp } from "lucide-react";
 import { requireModule } from "@/lib/auth";
 import { Badge, Card, Empty, Note, PageHeader, RangeChip, StatCard } from "@/components/ui";
-import { dateTime, num } from "@/lib/format";
+import { dateTime, num, wt, wtNum } from "@/lib/format";
 
 type SP = { variety?: string; location?: string; type?: string };
 
@@ -75,10 +75,10 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
       <PageHeader title="Inventory" crumbs={[{ label: "Plant" }]} description="Stock by variety, location and lot. Confirmed stock comes only from posted transactions; estimates are shown separately." />
 
       <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard vivid icon={Boxes} color="#1f6b32" label="Confirmed stock on hand" value={`${(totalOnHand / 1000).toLocaleString("en-IN", { maximumFractionDigits: 1 })} t`} />
-        <StatCard vivid icon={ArrowDownToLine} color="#c08a24" label="Received · 7 days" value={`${num(Math.round(weekIn))} kg`} chip={`${countType("receipt", "production_receipt")} entries`} />
-        <StatCard vivid icon={ArrowUpFromLine} color="#3e6fc0" label="Dispatched · 7 days" value={`${num(Math.round(weekOut))} kg`} chip={`${countType("sales_issue")} entries`} />
-        <StatCard vivid icon={TrendingUp} color="#b5532f" label="Open sales demand" value={`${num(Math.round(totalDemand))} kg`} />
+        <StatCard vivid icon={Boxes} color="#1f6b32" label="Confirmed stock on hand" value={wt(totalOnHand)} />
+        <StatCard vivid icon={ArrowDownToLine} color="#c08a24" label="Received · 7 days" value={wt(weekIn)} chip={`${countType("receipt", "production_receipt")} entries`} />
+        <StatCard vivid icon={ArrowUpFromLine} color="#3e6fc0" label="Dispatched · 7 days" value={wt(weekOut)} chip={`${countType("sales_issue")} entries`} />
+        <StatCard vivid icon={TrendingUp} color="#b5532f" label="Open sales demand" value={wt(totalDemand)} />
       </div>
 
       <div className="mb-6 grid gap-5 xl:grid-cols-12">
@@ -89,11 +89,11 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
             ) : (
               <ul className="space-y-3">
                 {ranked.map(([vid, kgv]) => (
-                  <li key={vid} className="grid grid-cols-[110px_1fr] items-center gap-3" title={`${vName(vid)}: ${num(kgv)} kg`}>
+                  <li key={vid} className="grid grid-cols-[110px_1fr] items-center gap-3" title={`${vName(vid)}: ${wt(kgv)}`}>
                     <span className="truncate text-right text-xs font-semibold text-muted">{vName(vid)}</span>
                     <span className="flex items-center gap-2">
                       <span className="h-3 rounded-full bg-accent" style={{ width: `${(kgv / ranked[0]![1]) * 85}%` }} />
-                      <span className="text-[11px] font-bold text-ink tabular-nums">{num(Math.round(kgv))} kg</span>
+                      <span className="text-[11px] font-bold text-ink tabular-nums">{wt(kgv)}</span>
                     </span>
                   </li>
                 ))}
@@ -107,13 +107,13 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
               <>
                 <div className="flex items-center gap-2">
                   <span className="text-[18px] font-bold text-ink">{vName(pressure.vid)}</span>
-                  {pressure.demand > pressure.onHand && <Badge tone="red">Short by {num(Math.round(pressure.demand - Math.max(0, pressure.onHand)))} kg</Badge>}
+                  {pressure.demand > pressure.onHand && <Badge tone="red">Short by {wt(pressure.demand - Math.max(0, pressure.onHand))}</Badge>}
                 </div>
                 <dl className="mt-4 grid grid-cols-3 gap-3 text-center">
                   {[
-                    ["Open demand", `${num(pressure.demand)} kg`],
-                    ["On hand", `${num(Math.round(pressure.onHand))} kg`],
-                    ["Est. output", `${num(Math.round((pressure.onHand * pressureYield) / 100))} kg`],
+                    ["Open demand", wt(pressure.demand)],
+                    ["On hand", wt(pressure.onHand)],
+                    ["Est. output", wt((pressure.onHand * pressureYield) / 100)],
                   ].map(([l, v]) => (
                     <div key={l} className="rounded-md border border-line p-3">
                       <dt className="text-xs font-semibold text-muted">{l}</dt>
@@ -174,8 +174,8 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
                     <th>Variety</th>
                     <th>Location</th>
                     <th>Lot</th>
-                    <th className="num">On hand (kg)</th>
-                    <th className="num">Estimated (kg)</th>
+                    <th className="num">On hand (q)</th>
+                    <th className="num">Estimated (q)</th>
                     <th>Last movement</th>
                   </tr>
                 </thead>
@@ -185,8 +185,8 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
                       <td>{vName(b.variety_id)}</td>
                       <td>{lName(b.location_id)}</td>
                       <td className="font-mono text-xs">{b.lot_no ?? "—"}</td>
-                      <td className={`num font-medium ${Number(b.on_hand_kg) < 0 ? "text-red-700" : ""}`}>{num(b.on_hand_kg ?? 0)}</td>
-                      <td className="num text-slate-500">{b.estimated_kg ? num(b.estimated_kg) : "—"}</td>
+                      <td className={`num font-medium ${Number(b.on_hand_kg) < 0 ? "text-red-700" : ""}`}>{wtNum(b.on_hand_kg ?? 0)}</td>
+                      <td className="num text-slate-500">{b.estimated_kg ? wtNum(b.estimated_kg) : "—"}</td>
                       <td className="text-xs text-slate-500">{dateTime(b.last_movement_at)}</td>
                     </tr>
                   ))}
@@ -254,7 +254,7 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
                   <th>Variety</th>
                   <th>Location</th>
                   <th>Lot</th>
-                  <th className="num">Quantity (kg)</th>
+                  <th className="num">Quantity (q)</th>
                   <th>Reference</th>
                   <th>Note</th>
                 </tr>
@@ -271,7 +271,7 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
                     <td className="font-mono text-xs">{m.lot_no ?? "—"}</td>
                     <td className={`num font-medium ${Number(m.qty_kg) < 0 ? "text-red-700" : "text-emerald-700"}`}>
                       {Number(m.qty_kg) > 0 ? "+" : ""}
-                      {num(m.qty_kg)}
+                      {wtNum(m.qty_kg)}
                     </td>
                     <td className="text-xs">
                       {m.reference_type === "qc_inbound" || m.reference_type === "qc_outbound" ? (

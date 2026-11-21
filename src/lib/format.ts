@@ -1,5 +1,28 @@
 const TZ = "Asia/Kolkata";
 
+/**
+ * Every weight the client reads is in quintals (1 q = 100 kg). Weights are
+ * stored in kilograms, so this is the one place that converts for display —
+ * pass kilograms, get "300.00 q".
+ */
+export function wt(valueKg: number | string | null | undefined, digits = 2) {
+  if (valueKg === null || valueKg === undefined || valueKg === "") return "—";
+  let n = Number(valueKg) / 100;
+  if (!Number.isFinite(n)) return "—";
+  if (n === 0) n = 0; // never print "-0.00 q"
+  return `${n.toLocaleString("en-IN", { minimumFractionDigits: digits, maximumFractionDigits: 2 })} q`;
+}
+
+/** Quintals without the unit, for table cells that carry the unit in the header. */
+export function wtNum(valueKg: number | string | null | undefined, digits = 2) {
+  if (valueKg === null || valueKg === undefined || valueKg === "") return "—";
+  let n = Number(valueKg) / 100;
+  if (!Number.isFinite(n)) return "—";
+  if (n === 0) n = 0;
+  return n.toLocaleString("en-IN", { minimumFractionDigits: digits, maximumFractionDigits: 2 });
+}
+
+/** Kilograms, for the few places that must show the machine reading itself. */
 export function kg(value: number | string | null | undefined, digits = 0) {
   if (value === null || value === undefined || value === "") return "—";
   const n = Number(value);

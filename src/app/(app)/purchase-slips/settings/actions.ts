@@ -13,6 +13,22 @@ function num(fd: FormData, key: string, label: string) {
   return v;
 }
 
+export async function saveKhad(fd: FormData) {
+  const supabase = await createClient();
+  const free = num(fd, "khad_free_pct", "Khad free up to");
+  const per = num(fd, "khad_per_point", "Khad per point");
+  for (const [key, value] of [
+    ["slip_khad_free_pct", free],
+    ["slip_khad_per_point", per],
+  ] as const) {
+    const { data, error } = await supabase.from("calc_settings").update({ value }).eq("key", key).select("key");
+    if (error) back(PATH, { error });
+    if (!data?.length) back(PATH, { error: "Only the administrator can change slip parameters" });
+  }
+  revalidatePath(PATH);
+  back(PATH, { notice: "Khad rule saved" });
+}
+
 export async function saveMoisture(fd: FormData) {
   const supabase = await createClient();
   const pass = num(fd, "pass_pct", "Pass up to");

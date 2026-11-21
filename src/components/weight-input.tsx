@@ -1,0 +1,57 @@
+"use client";
+
+import { useState } from "react";
+
+/**
+ * A weight entered in quintals that posts kilograms.
+ *
+ * Everything the client reads and types is in quintals (1 q = 100 kg), but the
+ * database, the RPCs and every server action still work in kilograms. The
+ * visible field carries no name, so only the hidden kilogram field is
+ * submitted — the server side needs no change and no conversion can be missed.
+ */
+export function WeightInput({
+  id,
+  name,
+  label,
+  defaultKg,
+  required,
+  min = "0",
+}: {
+  id: string;
+  name: string;
+  label: string;
+  /** Stored value in kilograms; shown as quintals. */
+  defaultKg?: string | number | null;
+  required?: boolean;
+  min?: string;
+}) {
+  const [q, setQ] = useState(defaultKg == null || defaultKg === "" ? "" : String(Number(defaultKg) / 100));
+  const n = Number(q);
+  const valid = q.trim() !== "" && Number.isFinite(n);
+  // 2 decimal places of a quintal is 1 kg / 100, which is finer than any scale here.
+  const kgValue = valid ? Math.round(n * 10000) / 100 : "";
+
+  return (
+    <div>
+      <label className="label" htmlFor={id}>
+        {label} (q){required ? " *" : ""}
+      </label>
+      <input
+        id={id}
+        type="number"
+        inputMode="decimal"
+        min={min}
+        step="0.01"
+        required={required}
+        className="input"
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+      />
+      <input type="hidden" name={name} value={kgValue} />
+      <p className="mt-1 text-xs text-slate-500 tabular-nums">
+        {valid ? `= ${kgValue.toLocaleString("en-IN", { maximumFractionDigits: 2 })} kg` : "Quintals — 1 q = 100 kg"}
+      </p>
+    </div>
+  );
+}

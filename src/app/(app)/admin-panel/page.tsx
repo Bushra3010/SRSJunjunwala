@@ -63,7 +63,8 @@ const rupees = (n: number) => {
   if (n >= 1e5) return `₹${(n / 1e5).toLocaleString("en-IN", { maximumFractionDigits: 2 })} L`;
   return `₹${Math.round(n).toLocaleString("en-IN")}`;
 };
-const tonnes = (kg: number) => `${(kg / 1000).toLocaleString("en-IN", { maximumFractionDigits: 1 })} t`;
+// The client reads every weight in quintals (1 q = 100 kg).
+const quintals = (kgValue: number) => `${(kgValue / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })} q`;
 const monthLabel = (ym: string) => new Date(`${ym}-01T00:00:00+05:30`).toLocaleDateString("en-IN", { month: "short", timeZone: "Asia/Kolkata" });
 
 function delta(now: number, prev: number) {
@@ -104,7 +105,7 @@ export default async function AdminDashboardPage() {
   const intakeRows = months7.map((m) => {
     const row: Record<string, string | number> = { month: monthLabel(m) };
     topVarieties.forEach((v, i) => {
-      row[`v${i}`] = Math.round(d.intake_by_variety.filter((r) => r.month === m && r.variety === v).reduce((s, r) => s + Number(r.kg), 0) / 1000);
+      row[`v${i}`] = Math.round(d.intake_by_variety.filter((r) => r.month === m && r.variety === v).reduce((s, r) => s + Number(r.kg), 0) / 100);
     });
     return row;
   });
@@ -131,7 +132,7 @@ export default async function AdminDashboardPage() {
       icon: Wheat,
       color: C.olive,
       label: "Paddy received · 7 days",
-      value: tonnes(Number(d.receipts_week_kg)),
+      value: quintals(Number(d.receipts_week_kg)),
       delta: delta(Number(d.receipts_week_kg), Number(d.receipts_prev_week_kg)),
       href: "/inventory",
     },
@@ -141,7 +142,7 @@ export default async function AdminDashboardPage() {
 
   const stats = [
     { icon: Banknote, color: C.gold, label: `Dispatched value · ${year}`, value: rupees(dispatchYearTotal) },
-    { icon: Ban, color: C.teal, label: `Rejected at QC · ${year}`, value: tonnes(Number(d.rejected_kg_year)) },
+    { icon: Ban, color: C.teal, label: `Rejected at QC · ${year}`, value: quintals(Number(d.rejected_kg_year)) },
     { icon: Package, color: C.terracotta, label: `Paddy purchased · ${year}`, value: rupees(Number(d.purchase_value_year)) },
     { icon: RotateCcw, color: C.olive, label: `Returned sacks · ${year}`, value: num(d.returned_sacks_year) },
   ];
@@ -193,11 +194,11 @@ export default async function AdminDashboardPage() {
             ) : (
               <ul className="space-y-3">
                 {d.intake_by_supplier.map((b) => (
-                  <li key={b.name} className="grid grid-cols-[120px_1fr] items-center gap-3" title={`${b.name}: ${num(b.kg)} kg`}>
+                  <li key={b.name} className="grid grid-cols-[120px_1fr] items-center gap-3" title={`${b.name}: ${quintals(Number(b.kg))}`}>
                     <span className="truncate text-right text-xs font-semibold text-muted">{b.name}</span>
                     <span className="flex items-center gap-2">
                       <span className="h-3 rounded-full bg-accent" style={{ width: `${Math.max(2, (Number(b.kg) / supplierMax) * 80)}%` }} />
-                      <span className="text-[11px] font-bold text-ink tabular-nums">{tonnes(Number(b.kg))}</span>
+                      <span className="text-[11px] font-bold text-ink tabular-nums">{quintals(Number(b.kg))}</span>
                     </span>
                   </li>
                 ))}
@@ -214,7 +215,7 @@ export default async function AdminDashboardPage() {
       </div>
 
       <div className="mb-6 grid gap-5 xl:grid-cols-12">
-        <Card tone={C.blue} title="Paddy intake by variety (t)" actions={<RangeChip>Last 7 months</RangeChip>} className="xl:col-span-7">
+        <Card tone={C.blue} title="Paddy intake by variety (q)" actions={<RangeChip>Last 7 months</RangeChip>} className="xl:col-span-7">
           <div className="p-5">
             {intakeSeries.length === 0 ? (
               <Empty>No posted receipts in the last 7 months.</Empty>
@@ -223,7 +224,7 @@ export default async function AdminDashboardPage() {
                 <div className="mb-3">
                   <Legend items={intakeSeries.map((s) => ({ label: s.label, color: s.color }))} />
                 </div>
-                <GroupedBars rows={intakeRows} series={intakeSeries} unit="t" label="Paddy intake by variety, tonnes per month" />
+                <GroupedBars rows={intakeRows} series={intakeSeries} unit="q" label="Paddy intake by variety, quintals per month" />
               </>
             )}
           </div>

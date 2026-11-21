@@ -4,7 +4,7 @@ import { hasRole, requireModule } from "@/lib/auth";
 import { ORDER_EDITORS } from "@/lib/roles";
 import { setOrderStatus } from "@/lib/order-actions";
 import { Card, Empty, Field, Flash, Note, PageHeader, Progress, Stat, StatusBadge } from "@/components/ui";
-import { date, dateTime, kg, num } from "@/lib/format";
+import { date, dateTime, wt, num } from "@/lib/format";
 
 type Kind = "purchase" | "sales";
 type SP = { id?: string; q?: string; status?: string; error?: string; notice?: string };
@@ -232,9 +232,9 @@ async function OrderDetail({ kind, id, canEdit }: { kind: Kind; id: string; canE
           </Field>
         </dl>
         <div className="grid grid-cols-2 border-t border-slate-100 sm:grid-cols-4">
-          <Stat label="Ordered" value={kg(ordered)} />
-          <Stat label={c.doneLabel} value={kg(done)} />
-          <Stat label="Remaining" value={kg(ordered - done)} />
+          <Stat label="Ordered" value={wt(ordered)} />
+          <Stat label={c.doneLabel} value={wt(done)} />
+          <Stat label="Remaining" value={wt(ordered - done)} />
           <div className="px-4 py-3">
             <div className="text-xs text-slate-500">Fulfillment</div>
             <div className="mt-1 text-xl font-semibold">{pct.toFixed(0)}%</div>

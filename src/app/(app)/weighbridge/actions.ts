@@ -19,6 +19,9 @@ export async function captureTicket(fd: FormData) {
   if (direction !== "inbound" && direction !== "outbound") back("/weighbridge/capture", { error: "Choose inbound or outbound" });
   if (Number.isNaN(gross) || Number.isNaN(tare)) back("/weighbridge/capture", { error: "Weights must be numbers" });
   if (gross === null && tare === null) back("/weighbridge/capture", { error: "Enter at least the first weight" });
+  // The QC man no longer picks these, so the ticket has to carry them.
+  const party = optStr(fd, "party_id");
+  if (!party) back("/weighbridge/capture", { error: "Choose the party" });
 
   const supabase = await createClient();
   const { data, error } = await supabase
@@ -35,6 +38,9 @@ export async function captureTicket(fd: FormData) {
       weighed_at: weighedAt ? new Date(`${weighedAt}:00+05:30`).toISOString() : new Date().toISOString(),
       capture_method: "manual",
       source_payload: optStr(fd, "source_payload"),
+      party_id: party,
+      broker_id: optStr(fd, "broker_id"),
+      po_line_id: optStr(fd, "po_line_id"),
     })
     .select("id, pid, status, exception_reason")
     .single();

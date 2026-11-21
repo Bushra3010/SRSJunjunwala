@@ -1,18 +1,72 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireModule, hasRole } from "@/lib/auth";
+import { TicketParty, type TicketSauda } from "@/components/ticket-party";
 import { TICKET_CAPTURERS } from "@/lib/roles";
 import { Card, Flash, Note, PageHeader } from "@/components/ui";
+import { WeightInput } from "@/components/weight-input";
 import { captureTicket } from "../actions";
 
 export default async function CaptureTicketPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
-  const { profile } = await requireModule("weighbridge");
+  const { supabase, profile } = await requireModule("weighbridge");
   if (!hasRole(profile, TICKET_CAPTURERS)) redirect("/weighbridge");
   const { error } = await searchParams;
 
+  const [pos, sos, parties, brokers] = await Promise.all([
+    supabase
+      .from("purchase_orders")
+      .select("po_no, supplier_id, broker_id, parties(name), po_lines(id, variety_id, rate_per_qtl, varieties(name))")
+      .eq("status", "open")
+      .order("created_at", { ascending: false })
+      .limit(200),
+    supabase
+      .from("sales_orders")
+      .select("so_no, customer_id, broker_id, parties(name), so_lines(id, variety_id, varieties(name))")
+      .eq("status", "open")
+      .order("created_at", { ascending: false })
+      .limit(200),
+    supabase.from("parties").select("id, name, kind").eq("active", true).order("name"),
+    supabase.from("brokers").select("id, name").eq("active", true).order("name"),
+  ]);
+
+  type PoRow = {
+    po_no: string;
+    supplier_id: string;
+    broker_id: string | null;
+    parties: { name: string } | null;
+    po_lines: { id: string; variety_id: string; rate_per_qtl: number | null; varieties: { name: string } | null }[];
+  };
+  type SoRow = {
+    so_no: string;
+    customer_id: string;
+    broker_id: string | null;
+    parties: { name: string } | null;
+    so_lines: { id: string; variety_id: string; varieties: { name: string } | null }[];
+  };
+
+  const purchaseSaudas: TicketSauda[] = ((pos.data ?? []) as unknown as PoRow[]).flatMap((p) =>
+    p.po_lines.map((l) => ({
+      line_id: l.id,
+      label: `${p.po_no} · ${p.parties?.name ?? ""} · ${l.varieties?.name ?? ""}${l.rate_per_qtl != null ? ` · ₹${l.rate_per_qtl}/q` : ""}`,
+      party_id: p.supplier_id,
+      broker_id: p.broker_id,
+    })),
+  );
+  const salesSaudas: TicketSauda[] = ((sos.data ?? []) as unknown as SoRow[]).flatMap((o) =>
+    o.so_lines.map((l) => ({
+      line_id: l.id,
+      label: `${o.so_no} · ${o.parties?.name ?? ""} · ${l.varieties?.name ?? ""}`,
+      party_id: o.customer_id,
+      broker_id: o.broker_id,
+    })),
+  );
+  const all = (parties.data ?? []) as { id: string; name: string; kind: string }[];
+  const suppliers = all.filter((p) => p.kind === "supplier" || p.kind === "both");
+  const customers = all.filter((p) => p.kind === "customer" || p.kind === "both");
+
   return (
     <>
-      <PageHeader title="Capture ticket" description="Enter the weighbridge slip exactly as printed. Party and broker are added later at QC." />
+      <PageHeader title="Capture ticket" description="Enter the weighbridge slip as printed, in quintals. The sauda, party and broker are recorded here and carried into QC. " />
       <Flash error={error} />
       <Card className="max-w-2xl">
         <form action={captureTicket} className="grid gap-4 p-5 sm:grid-cols-2">
@@ -24,26 +78,20 @@ export default async function CaptureTicketPage({ searchParams }: { searchParams
             <label className="label" htmlFor="vehicle_no">Vehicle number *</label>
             <input id="vehicle_no" name="vehicle_no" className="input uppercase" placeholder="KA 51 AB 7831" required />
           </div>
-          <div>
-            <label className="label" htmlFor="direction">Movement *</label>
-            <select id="direction" name="direction" className="input" required defaultValue="inbound">
-              <option value="inbound">Inbound (purchase / unloading)</option>
-              <option value="outbound">Outbound (sales / loading)</option>
-            </select>
-          </div>
+          <TicketParty
+            purchaseSaudas={purchaseSaudas}
+            salesSaudas={salesSaudas}
+            parties={suppliers}
+            customers={customers}
+            brokers={brokers.data ?? []}
+          />
           <div>
             <label className="label" htmlFor="weighed_at">Weighed at</label>
             <input id="weighed_at" name="weighed_at" type="datetime-local" className="input" />
             <p className="mt-1 text-xs text-slate-500">Leave empty for now.</p>
           </div>
-          <div>
-            <label className="label" htmlFor="gross_kg">Gross weight (kg)</label>
-            <input id="gross_kg" name="gross_kg" type="number" min="0" step="0.01" className="input" />
-          </div>
-          <div>
-            <label className="label" htmlFor="tare_kg">Tare weight (kg)</label>
-            <input id="tare_kg" name="tare_kg" type="number" min="0" step="0.01" className="input" />
-          </div>
+          <WeightInput id="gross_kg" name="gross_kg" label="Gross weight" />
+          <WeightInput id="tare_kg" name="tare_kg" label="Tare weight" />
           <div className="sm:col-span-2">
             <Note>
               Inbound trucks are usually weighed gross first; outbound trucks tare first. Enter what is on the slip — the second weight

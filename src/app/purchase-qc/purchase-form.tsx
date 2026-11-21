@@ -4,19 +4,9 @@ import { useMemo, useState } from "react";
 import { useFormStatus } from "react-dom";
 import { moistureDeductionPct, type MoistureParams } from "@/lib/slips";
 
-export type Sauda = {
-  po_line_id: string;
-  label: string;
-  supplier_id: string;
-  broker_id: string | null;
-  variety_id: string;
-  rate: number | null;
-};
 type Opt = { id: string; name: string };
 
 export type PurchaseInitial = {
-  supplier_id: string;
-  broker_id: string;
   location_id: string;
   variety_id: string;
   po_line_id: string;
@@ -60,9 +50,6 @@ const big = "input min-h-12 text-[16px]";
 export function PurchaseForm({
   id,
   initial,
-  saudas,
-  parties,
-  brokers,
   locations,
   varieties,
   moisture,
@@ -70,9 +57,6 @@ export function PurchaseForm({
 }: {
   id: string;
   initial: PurchaseInitial;
-  saudas: Sauda[];
-  parties: Opt[];
-  brokers: Opt[];
   locations: Opt[];
   varieties: Opt[];
   moisture: MoistureParams;
@@ -80,69 +64,31 @@ export function PurchaseForm({
 }) {
   const [f, setF] = useState(initial);
   const set = (patch: Partial<PurchaseInitial>) => setF((x) => ({ ...x, ...patch }));
-  const sauda = saudas.find((s) => s.po_line_id === f.po_line_id);
   const ded = useMemo(() => moistureDeductionPct(f.moisture_pct === "" ? null : Number(f.moisture_pct), moisture), [f.moisture_pct, moisture]);
-  const total = (Number(f.passed) || 0) + (Number(f.rejected) || 0);
-
-  const pickSauda = (lineId: string) => {
-    const s = saudas.find((x) => x.po_line_id === lineId);
-    set(s ? { po_line_id: lineId, supplier_id: s.supplier_id, broker_id: s.broker_id ?? "", variety_id: s.variety_id } : { po_line_id: "" });
-  };
+  const passed = Number(f.passed) || 0;
+  const rejected = Number(f.rejected) || 0;
+  const total = passed + rejected;
 
   return (
     <form action={action} className="space-y-6">
       <input type="hidden" name="id" value={id} />
       <input type="hidden" name="bag_status" value={f.bag_status} />
+      <input type="hidden" name="po_line_id" value={f.po_line_id} />
 
-      <Section n="01" title="Sauda and party">
-        <div className="space-y-3 rounded-2xl bg-white p-4 shadow-sm">
+      <Section n="01" title="Variety">
+        <div className="rounded-2xl bg-white p-4 shadow-sm">
           <label className="block text-[13px] font-bold">
-            Sauda (purchase order)
-            <select name="po_line_id" className={`${big} mt-1`} value={f.po_line_id} onChange={(e) => pickSauda(e.target.value)}>
-              <option value="">No sauda / choose below</option>
-              {saudas.map((s) => (
-                <option key={s.po_line_id} value={s.po_line_id}>
-                  {s.label}
+            Variety *
+            <select name="variety_id" className={`${big} mt-1`} value={f.variety_id} onChange={(e) => set({ variety_id: e.target.value })}>
+              <option value="">Choose variety</option>
+              {varieties.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
                 </option>
               ))}
             </select>
           </label>
-          {sauda?.rate != null && <p className="text-[13px] text-[#475569]">Rate on the sauda: ₹{sauda.rate} per quintal</p>}
-          <div className="grid gap-3 sm:grid-cols-3">
-            <label className="block text-[13px] font-bold">
-              Party *
-              <select name="supplier_id" className={`${big} mt-1`} value={f.supplier_id} onChange={(e) => set({ supplier_id: e.target.value })}>
-                <option value="">Choose party</option>
-                {parties.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="block text-[13px] font-bold">
-              Broker
-              <select name="broker_id" className={`${big} mt-1`} value={f.broker_id} onChange={(e) => set({ broker_id: e.target.value })}>
-                <option value="">No broker</option>
-                {brokers.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="block text-[13px] font-bold">
-              Variety *
-              <select name="variety_id" className={`${big} mt-1`} value={f.variety_id} onChange={(e) => set({ variety_id: e.target.value })}>
-                <option value="">Choose variety</option>
-                {varieties.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
+          <p className="mt-2 text-[13px] text-[#475569]">The sauda, party and broker are entered by the weighbridge operator.</p>
         </div>
       </Section>
 
@@ -170,6 +116,7 @@ export function PurchaseForm({
           <p className={`mt-2 text-[14px] font-semibold ${ded > 0 ? "text-[#a11a1a]" : "text-[#14632f]"}`}>
             {f.moisture_pct === "" ? `Pass up to ${moisture.passPct}%` : ded > 0 ? `Deduction ${ded}% of amount` : "Pass — no deduction"}
           </p>
+          <p className="mt-1 text-[13px] text-[#475569]">A moisture deduction comes off the slip amount only. It never changes the weighbridge net weight.</p>
         </div>
       </Section>
 
@@ -192,7 +139,7 @@ export function PurchaseForm({
           </div>
           <div className="grid grid-cols-2 gap-3">
             <label className="block rounded-xl border-2 border-[#bfe3cb] p-3 text-[13px] font-bold text-[#14632f]">
-              Passed bags
+              Accepted bags
               <input name="passed" type="number" inputMode="numeric" min="0" step="1" className={`${big} mt-1 font-bold`} value={f.passed} onChange={(e) => set({ passed: e.target.value })} />
             </label>
             <label className="block rounded-xl border-2 border-[#f3b4b7] p-3 text-[13px] font-bold text-[#a11a1a]">
@@ -200,6 +147,15 @@ export function PurchaseForm({
               <input name="rejected" type="number" inputMode="numeric" min="0" step="1" className={`${big} mt-1 font-bold`} value={f.rejected} onChange={(e) => set({ rejected: e.target.value })} />
             </label>
           </div>
+          <p className="rounded-xl bg-[#f6f7fa] p-3 text-[13px] font-semibold text-[#334155]">
+            Total bags on the truck <span className="tabular-nums">{total}</span>
+            {total > 0 && (
+              <span className="font-normal text-[#475569]">
+                {" "}
+                = {passed} accepted + {rejected} rejected
+              </span>
+            )}
+          </p>
         </div>
       </Section>
 
@@ -245,8 +201,10 @@ export function PurchaseForm({
         <dl className="grid grid-cols-2 gap-y-1.5 text-[14px]">
           <dt className="text-[#b9c6dc]">Bag status</dt>
           <dd className="text-right font-bold capitalize">{f.bag_status}</dd>
-          <dt className="text-[#b9c6dc]">Total bags checked</dt>
+          <dt className="text-[#b9c6dc]">Total bags on the truck</dt>
           <dd className="text-right font-bold tabular-nums">{total}</dd>
+          <dt className="text-[#b9c6dc]">Rejected bags</dt>
+          <dd className="text-right font-bold tabular-nums">{rejected}</dd>
           <dt className="text-[#b9c6dc]">Moisture</dt>
           <dd className="text-right font-bold tabular-nums">{f.moisture_pct === "" ? "—" : `${f.moisture_pct}%`}</dd>
           {Number(f.claim_amount) > 0 && (

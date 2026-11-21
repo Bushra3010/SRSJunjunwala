@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { hasRole, requireModule } from "@/lib/auth";
 import { Card, Field, Flash, PageHeader, StatusBadge } from "@/components/ui";
-import { dateTime, kg, num } from "@/lib/format";
+import { dateTime, wt, num } from "@/lib/format";
 import type { QcStatus, Ticket, Variety } from "@/lib/types";
 import { OutboundForm, type SoLineOption } from "../../outbound-form";
 import { ReviewPanel } from "../../review-panel";
@@ -101,9 +101,9 @@ export default async function OutboundQcPage({
               {ticket.rst} · {ticket.rst_cycles?.label}
             </Field>
             <Field label="Vehicle">{ticket.vehicle_no}</Field>
-            <Field label="Tare">{kg(ticket.tare_kg)}</Field>
-            <Field label="Gross">{kg(ticket.gross_kg)}</Field>
-            <Field label="Net">{kg(ticket.net_kg)}</Field>
+            <Field label="Tare">{wt(ticket.tare_kg)}</Field>
+            <Field label="Gross">{wt(ticket.gross_kg)}</Field>
+            <Field label="Net">{wt(ticket.net_kg)}</Field>
             <Field label="Weighed">{dateTime(ticket.weighed_at)}</Field>
           </dl>
         </Card>
@@ -146,7 +146,7 @@ export default async function OutboundQcPage({
                         <th className="num">Bags</th>
                         <th className="num">Bag wt</th>
                         <th>Lot</th>
-                        <th className="num">Qty (kg)</th>
+                        <th className="num">Qty (q)</th>
                       </tr>
                     </thead>
                     <tbody>

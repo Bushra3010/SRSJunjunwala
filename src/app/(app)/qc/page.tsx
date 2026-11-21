@@ -61,9 +61,14 @@ export default async function QcPage({ searchParams }: { searchParams: Promise<S
         title="Quality Control"
         description="Find the truck by RST, confirm it, and record QC at the unloading or loading point."
         actions={
-          <Link href="/purchase-qc" className="btn-primary">
-            Purchase QC (phone)
-          </Link>
+          <div className="flex flex-wrap gap-2">
+            <Link href="/purchase-qc" className="btn-primary">
+              Purchase QC (phone)
+            </Link>
+            <Link href="/sales-qc" className="btn-accent">
+              Sales QC (phone)
+            </Link>
+          </div>
         }
       />
       <Flash error={sp.error} notice={sp.notice} />

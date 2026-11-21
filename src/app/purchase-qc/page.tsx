@@ -6,7 +6,7 @@ import { hasRole, requireModule } from "@/lib/auth";
 import { loadMoistureParams } from "@/lib/slips-server";
 import { Clock, OnlineStatus } from "@/app/floor/floor-client";
 import { openPurchaseQc, savePurchaseQc } from "./actions";
-import { PurchaseForm, type Sauda } from "./purchase-form";
+import { PurchaseForm } from "./purchase-form";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Purchase QC · SRS Factory" };
@@ -26,9 +26,12 @@ type Hit = {
   qc_status: string | null;
   po_no: string | null;
   party: string | null;
+  /** Set with the ticket at the weighbridge; the QC form carries it through. */
+  po_line_id?: string | null;
 };
 
-const kgText = (v: number | null | undefined) => (v == null ? "—" : `${Number(v).toLocaleString("en-IN")} kg`);
+/** Every weight the QC man sees is in quintals (1 q = 100 kg). */
+const qText = (v: number | null | undefined) => (v == null ? "—" : `${(Number(v) / 100).toFixed(2)} q`);
 const STATUS_TEXT: Record<string, string> = {
   draft: "QC draft",
   submitted: "Waiting for posting",
@@ -49,56 +52,34 @@ export default async function PurchaseQcPage({ searchParams }: { searchParams: P
     } else {
       const t = qc.weighbridge_tickets as Hit & { id: string; status: string };
       const editable = qc.status === "draft" && (qc.qc_user === profile.id || hasRole(profile, ["admin", "qc_head"]));
+      // Shown only once the entry is posted — by then the truck has been weighed out.
+      const weightsVisible = qc.status === "posted";
       const { data: line } = await supabase.from("qc_inbound_lines").select("*").eq("qc_id", qc.id).order("line_no").limit(1).maybeSingle();
+      // Shown so the QC man can confirm he is at the right truck. Both are set
+      // by the weighbridge operator and are read-only here.
+      const [{ data: party }, { data: broker }] = await Promise.all([
+        qc.supplier_id ? supabase.from("parties").select("name").eq("id", qc.supplier_id).maybeSingle() : Promise.resolve({ data: null }),
+        qc.broker_id ? supabase.from("brokers").select("name").eq("id", qc.broker_id).maybeSingle() : Promise.resolve({ data: null }),
+      ]);
       const { data: slip } = await supabase.from("purchase_slips").select("id, slip_no").eq("qc_id", qc.id).neq("status", "cancelled").maybeSingle();
       let form: React.ReactNode = null;
       if (editable) {
-        const [parties, brokers, locations, varieties, pos, moisture] = await Promise.all([
-          supabase.from("parties").select("id, name").in("kind", ["supplier", "both"]).eq("active", true).order("name"),
-          supabase.from("brokers").select("id, name").eq("active", true).order("name"),
+        const [locations, varieties, moisture] = await Promise.all([
           supabase.from("locations").select("id, name").eq("active", true).order("name"),
           supabase.from("varieties").select("id, name").eq("active", true).order("name"),
-          supabase
-            .from("purchase_orders")
-            .select("po_no, supplier_id, broker_id, parties(name), po_lines(id, line_no, variety_id, rate_per_qtl, varieties(name))")
-            .eq("status", "open")
-            .order("created_at", { ascending: false })
-            .limit(200),
           loadMoistureParams(supabase),
         ]);
-        type PoRow = {
-          po_no: string;
-          supplier_id: string;
-          broker_id: string | null;
-          parties: { name: string } | null;
-          po_lines: { id: string; line_no: number; variety_id: string; rate_per_qtl: number | null; varieties: { name: string } | null }[];
-        };
-        const saudas: Sauda[] = ((pos.data ?? []) as unknown as PoRow[]).flatMap((p) =>
-          p.po_lines.map((l) => ({
-            po_line_id: l.id,
-            label: `${p.po_no} · ${p.parties?.name ?? ""} · ${l.varieties?.name ?? ""}${l.rate_per_qtl != null ? ` · ₹${l.rate_per_qtl}/q` : ""}`,
-            supplier_id: p.supplier_id,
-            broker_id: p.broker_id,
-            variety_id: l.variety_id,
-            rate: l.rate_per_qtl == null ? null : Number(l.rate_per_qtl),
-          })),
-        );
         form = (
           <PurchaseForm
             id={qc.id}
             action={savePurchaseQc}
-            saudas={saudas}
-            parties={parties.data ?? []}
-            brokers={brokers.data ?? []}
             locations={locations.data ?? []}
             varieties={varieties.data ?? []}
             moisture={moisture}
             initial={{
-              supplier_id: qc.supplier_id ?? "",
-              broker_id: qc.broker_id ?? "",
               location_id: qc.location_id ?? "",
               variety_id: line?.variety_id ?? "",
-              po_line_id: line?.po_line_id ?? "",
+              po_line_id: line?.po_line_id ?? t.po_line_id ?? "",
               moisture_pct: line ? String(line.moisture_pct) : "",
               bag_status: qc.bag_status === "returned" ? "returned" : "received",
               passed: line ? String(line.sacks_received - line.rejected_bags - line.returned_sacks) : "",
@@ -124,18 +105,52 @@ export default async function PurchaseQcPage({ searchParams }: { searchParams: P
               </div>
               <span className="rounded-full bg-[#eef1f6] px-3 py-1 text-[12px] font-bold text-[#13284b]">{STATUS_TEXT[qc.status] ?? qc.status}</span>
             </div>
+            {/*
+              The order on the floor is: gross weight, then this QC entry, then the
+              truck is unloaded and weighed again for the tare and the net. Until the
+              QC is posted the tare and net are not part of the QC man's job, so they
+              are not shown — a net weight on this screen would be a weight nobody has
+              taken yet, and QC must never be worked backwards from one.
+            */}
             <dl className="mt-3 grid grid-cols-3 gap-2 text-center">
-              {[
-                ["Gross", t.gross_kg],
-                ["Tare", t.tare_kg],
-                ["Net", t.net_kg],
-              ].map(([k, v]) => (
-                <div key={k as string} className="rounded-xl bg-[#f6f7fa] p-2">
-                  <dt className="text-[11px] font-bold text-[#475569] uppercase">{k}</dt>
-                  <dd className="text-[15px] font-extrabold tabular-nums">{kgText(v as number | null)}</dd>
+              <div className="rounded-xl bg-[#f6f7fa] p-2">
+                <dt className="text-[11px] font-bold text-[#475569] uppercase">Gross</dt>
+                <dd className="text-[15px] font-extrabold tabular-nums">{qText(t.gross_kg)}</dd>
+              </div>
+              {weightsVisible ? (
+                <>
+                  <div className="rounded-xl bg-[#f6f7fa] p-2">
+                    <dt className="text-[11px] font-bold text-[#475569] uppercase">Tare</dt>
+                    <dd className="text-[15px] font-extrabold tabular-nums">{qText(t.tare_kg)}</dd>
+                  </div>
+                  <div className="rounded-xl bg-[#f6f7fa] p-2">
+                    <dt className="text-[11px] font-bold text-[#475569] uppercase">Net</dt>
+                    <dd className="text-[15px] font-extrabold tabular-nums">{qText(t.net_kg)}</dd>
+                  </div>
+                </>
+              ) : (
+                <div className="col-span-2 flex flex-col justify-center rounded-xl border border-dashed border-[#d7dde8] bg-white p-2">
+                  <dt className="text-[11px] font-bold text-[#475569] uppercase">Tare &amp; net</dt>
+                  <dd className="text-[13px] font-semibold text-[#475569]">After unloading</dd>
                 </div>
-              ))}
+              )}
             </dl>
+            {!weightsVisible && (
+              <p className="mt-2 text-[13px] text-[#475569]">
+                Record the QC from the truck itself. The tare and net are weighed after unloading, and the QC head posts the entry then.
+              </p>
+            )}
+            <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1 border-t border-[#eef1f6] pt-3 text-[14px]">
+              <dt className="text-[#475569]">Party</dt>
+              <dd className="text-right font-bold">{party?.name ?? "Not set at the weighbridge"}</dd>
+              <dt className="text-[#475569]">Broker</dt>
+              <dd className="text-right font-bold">{broker?.name ?? "—"}</dd>
+            </dl>
+            {!party?.name && (
+              <p className="mt-2 rounded-xl bg-[#fdecec] p-3 text-[13px] font-semibold text-[#a11a1a]">
+                No party on this truck. The weighbridge operator sets it; the entry cannot be sent for posting without one.
+              </p>
+            )}
             {slip && (
               <p className="mt-3 text-[14px] font-semibold text-[#14632f]">
                 Purchase slip {slip.slip_no} is ready{hasRole(profile, ["admin", "accountant", "management", "qc_head"]) ? " — " : "."}
@@ -199,7 +214,7 @@ export default async function PurchaseQcPage({ searchParams }: { searchParams: P
                     <span className="block text-[13px] font-bold text-[#475569]">RST {h.rst}</span>
                     <span className="block text-[18px] font-extrabold">{h.vehicle_no}</span>
                     <span className="block text-[13px] text-[#475569]">
-                      {h.vehicle_type || "Type not recorded"} · Gross {kgText(h.gross_kg)}
+                      {h.vehicle_type || "Type not recorded"} · Gross {qText(h.gross_kg)}
                       {h.party ? ` · ${h.party}` : ""}
                     </span>
                   </span>

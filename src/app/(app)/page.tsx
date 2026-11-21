@@ -4,7 +4,7 @@ import { requireModule } from "@/lib/auth";
 import { canAccess, type Role } from "@/lib/roles";
 import { Card, Empty, Flash, IconDot, KpiCard, Note, PageHeader, RangeChip, StatusBadge, Tabs, WelcomeBanner } from "@/components/ui";
 import { Gauge, StackedBar } from "@/components/panel-charts";
-import { dateTime, minutesSince, num, startOfTodayIST } from "@/lib/format";
+import { dateTime, minutesSince, num, startOfTodayIST, wt } from "@/lib/format";
 import type { Ticket } from "@/lib/types";
 import { C } from "@/lib/palette";
 
@@ -156,7 +156,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
           icon={Scale}
           color="#1f7f86"
           label="Net weighed today"
-          value={`${(netToday / 1000).toLocaleString("en-IN", { maximumFractionDigits: 1 })} t`}
+          value={wt(netToday)}
           href="/weighbridge?range=today"
           linkLabel="View tickets"
         />

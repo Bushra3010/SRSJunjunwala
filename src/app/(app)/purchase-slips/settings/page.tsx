@@ -4,7 +4,7 @@ import { ROLE_LABELS, type Role } from "@/lib/roles";
 import { BASIS_LABEL, bandsText, waPhone } from "@/lib/slips";
 import { loadMoistureParams } from "@/lib/slips-server";
 import { whatsappConfigured } from "@/lib/whatsapp";
-import { addDeductionType, saveBroker, saveDeductionType, saveMoisture, saveWhatsAppSetting } from "./actions";
+import { addDeductionType, saveBroker, saveDeductionType, saveKhad, saveMoisture, saveWhatsAppSetting } from "./actions";
 
 export const metadata = { title: "Slip parameters · Purchase slips" };
 
@@ -16,14 +16,21 @@ export default async function SlipSettingsPage({ searchParams }: { searchParams:
   const { supabase, profile } = await requireModule("purchase-slips");
   const isAdmin = hasRole(profile, ["admin"]);
   const canBrokers = hasRole(profile, ["admin", "accountant", "management"]);
-  const [moisture, { data: slabs }, { data: types }, { data: auto }, { data: brokers }] = await Promise.all([
+  const [moisture, { data: slabs }, { data: types }, { data: auto }, { data: khadRows }, { data: brokers }] = await Promise.all([
     loadMoistureParams(supabase),
     supabase.from("moisture_slabs").select("*").order("upto_pct", { nullsFirst: false }),
     supabase.from("purchase_deduction_types").select("*").order("sort_order"),
     supabase.from("calc_settings").select("value").eq("key", "slip_auto_whatsapp").maybeSingle(),
+    supabase.from("calc_settings").select("key, value").in("key", ["slip_khad_free_pct", "slip_khad_per_point"]),
     supabase.from("brokers").select("id, name, phone, commission_per_qtl, active").order("name"),
   ]);
   const ro = !isAdmin;
+  const khadSetting = (key: string, fallback: number) => {
+    const row = (khadRows ?? []).find((r) => r.key === key);
+    return row ? Number(row.value) : fallback;
+  };
+  const khadFree = khadSetting("slip_khad_free_pct", 8);
+  const khadPerPoint = khadSetting("slip_khad_per_point", 1);
 
   return (
     <>
@@ -40,6 +47,27 @@ export default async function SlipSettingsPage({ searchParams }: { searchParams:
       )}
 
       <div className="grid gap-6 xl:grid-cols-2">
+        <Card tone="#c08a24" title="Khad">
+          <form action={saveKhad} className="space-y-4 p-4">
+            <fieldset disabled={ro} className="grid gap-3 sm:grid-cols-2">
+              <label className="label">
+                Free up to (%)
+                <input name="khad_free_pct" type="number" step="0.1" min="0" max="100" className="input mt-1" defaultValue={khadFree} />
+              </label>
+              <label className="label">
+                Deduction per point (%)
+                <input name="khad_per_point" type="number" step="0.01" min="0" className="input mt-1" defaultValue={khadPerPoint} />
+              </label>
+            </fieldset>
+            <p className="text-xs text-muted">
+              Khad up to {khadFree}% costs nothing. Above it, each point takes {khadPerPoint}% of the amount — {khadFree + 1}% ={" "}
+              {khadPerPoint}%, {khadFree + 2}% = {khadPerPoint * 2}%. The reading is entered on the slip the morning after unloading,
+              and the slip cannot be finalised before it is.
+            </p>
+            {!ro && <button className="btn-accent">Save khad rule</button>}
+          </form>
+        </Card>
+
         <Card tone="#3e6fc0" title="Moisture">
           <form action={saveMoisture} className="space-y-4 p-4">
             <fieldset disabled={ro} className="space-y-4">

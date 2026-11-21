@@ -8,6 +8,27 @@ export type MoistureParams = {
   slabs: { upto: number | null; perPoint: number }[];
 };
 
+export type KhadParams = {
+  /** Khad up to this % costs nothing. */
+  freePct: number;
+  /** % of the amount deducted per point above the free band. */
+  perPoint: number;
+};
+
+/**
+ * Khad deduction % for a reading. Mirrors public.slip_khad_pct().
+ * Free up to freePct, then perPoint % per point: 8% -> 0, 9% -> 1%, 10% -> 2%.
+ * null while the reading has not been entered, which keeps the line pending.
+ */
+export function slipKhadPct(khad: number | null | undefined, p: KhadParams): number | null {
+  if (khad == null || !Number.isFinite(khad)) return null;
+  return round3(Math.max(0, khad - p.freePct) * p.perPoint);
+}
+
+export function khadBandsText(p: KhadParams): string[] {
+  return [`Up to ${p.freePct}%: no deduction`, `Above ${p.freePct}%: ${p.perPoint}% per point`];
+}
+
 /** Moisture deduction % for a reading. Mirrors public.slip_moisture_pct(). */
 export function moistureDeductionPct(moisture: number | null | undefined, p: MoistureParams): number {
   if (moisture == null || !Number.isFinite(moisture) || moisture <= p.passPct) return 0;
@@ -59,6 +80,7 @@ export type Slip = {
   bags_rejected: number;
   bag_status: "received" | "returned" | null;
   moisture_pct: number | null;
+  khad_pct: number | null;
   ticket_net_kg: number;
   net_kg: number;
   rate_per_qtl: number | null;
@@ -73,6 +95,7 @@ export type Slip = {
   payment_id: string | null;
   cancel_reason: string | null;
   share_token: string;
+  params?: Record<string, unknown> | null;
   created_at: string;
   updated_at: string;
   parties?: { name: string } | null;
@@ -85,7 +108,7 @@ export type SlipLine = {
   slip_id: string;
   code: string | null;
   label: string;
-  basis: "percent" | "per_qtl" | "flat" | "moisture" | "dhalta" | "manual" | "brokerage";
+  basis: "percent" | "per_qtl" | "flat" | "moisture" | "dhalta" | "manual" | "brokerage" | "khad";
   rate: number | null;
   amount: number;
   manual_amount: boolean;
@@ -111,6 +134,7 @@ export const BASIS_LABEL: Record<SlipLine["basis"], string> = {
   per_qtl: "Rs per quintal",
   flat: "Rs (fixed)",
   moisture: "% from moisture bands",
+  khad: "% from the khad reading",
   dhalta: "% by bag status",
   manual: "amount typed in",
   brokerage: "Rs per quintal (broker's own rate first)",
