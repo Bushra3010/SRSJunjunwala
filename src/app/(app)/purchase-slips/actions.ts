@@ -61,13 +61,13 @@ export async function enterDeduction(fd: FormData) {
 export async function setKhad(fd: FormData) {
   const id = str(fd, "id");
   const khad = optNum(fd, "khad_pct");
-  if (khad === null || Number.isNaN(khad)) back(page(id), { error: "Enter the khad reading (0 if there is none)" });
+  if (khad === null || Number.isNaN(khad)) back(str(fd, "back") || page(id), { error: "Enter the khad reading (0 if there is none)" });
   const supabase = await createClient();
   const { error } = await supabase.rpc("set_slip_khad", { p_slip: id, p_khad: khad, p_reason: optStr(fd, "reason") });
-  if (error) back(page(id), { error });
+  if (error) back(str(fd, "back") || page(id), { error });
   revalidatePath(page(id));
   revalidatePath("/purchase-slips");
-  back(page(id), { notice: "Khad saved" });
+  back(str(fd, "back") || page(id), { notice: "Khad saved" });
 }
 
 export async function finalizeSlip(fd: FormData) {

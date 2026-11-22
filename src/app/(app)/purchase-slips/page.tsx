@@ -3,7 +3,7 @@ import { Card, Empty, Flash, PageHeader, Tabs } from "@/components/ui";
 import { requireModule } from "@/lib/auth";
 import { ACCOUNT_EDITORS } from "@/lib/roles";
 import { STATUS_TONE, qtl, rs, slipDate, type Slip } from "@/lib/slips";
-import { buildSlip, enterDeduction } from "./actions";
+import { buildSlip, enterDeduction, setKhad } from "./actions";
 
 export const metadata = { title: "Purchase slips · SRS Factory" };
 
@@ -149,15 +149,25 @@ export default async function SlipsPage({ searchParams }: { searchParams: Promis
                         <td className="min-w-56">
                           {pending
                             .filter((l) => mayEnter(l.code))
-                            .map((l) => (
-                              <form key={l.id} action={enterDeduction} className="flex items-center gap-1.5">
-                                <input type="hidden" name="id" value={r.id} />
-                                <input type="hidden" name="line_id" value={l.id} />
-                                <input type="hidden" name="back" value={href("pending")} />
-                                <input name="rate" type="number" min="0" step="0.001" required className="input w-24" placeholder={`${l.label} ${l.basis === "percent" ? "%" : ""}`} aria-label={`${l.label} for ${r.slip_no}`} />
-                                <button className="btn-accent py-1.5">Save</button>
-                              </form>
-                            ))}
+                            .map((l) =>
+                              // Khad is a reading (e.g. 9%); the free band is applied in the database.
+                              l.basis === "khad" ? (
+                                <form key={l.id} action={setKhad} className="flex items-center gap-1.5">
+                                  <input type="hidden" name="id" value={r.id} />
+                                  <input type="hidden" name="back" value={href("pending")} />
+                                  <input name="khad_pct" type="number" min="0" max="100" step="0.01" required className="input w-24" placeholder="Khad %" aria-label={`Khad reading for ${r.slip_no}`} />
+                                  <button className="btn-accent py-1.5">Save</button>
+                                </form>
+                              ) : (
+                                <form key={l.id} action={enterDeduction} className="flex items-center gap-1.5">
+                                  <input type="hidden" name="id" value={r.id} />
+                                  <input type="hidden" name="line_id" value={l.id} />
+                                  <input type="hidden" name="back" value={href("pending")} />
+                                  <input name="rate" type="number" min="0" step="0.001" required className="input w-24" placeholder={`${l.label} ${l.basis === "percent" ? "%" : ""}`} aria-label={`${l.label} for ${r.slip_no}`} />
+                                  <button className="btn-accent py-1.5">Save</button>
+                                </form>
+                              ),
+                            )}
                         </td>
                       )}
                     </tr>
