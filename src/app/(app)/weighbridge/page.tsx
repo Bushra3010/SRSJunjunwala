@@ -8,7 +8,8 @@ import { Badge, Card, Empty, Field, Flash, Note, PageHeader, StatusBadge, Tabs }
 import { date, dateTime, wt, wtNum, startOfTodayIST } from "@/lib/format";
 import { WeightInput } from "@/components/weight-input";
 import type { Ticket } from "@/lib/types";
-import { acceptTicket, cancelTicket, completeWeighing, startCycle } from "./actions";
+import { acceptTicket, cancelTicket, completeWeighing, revokeDevice, startCycle } from "./actions";
+import { NewDevice } from "./new-device";
 
 type SP = {
   tab?: string;
@@ -73,10 +74,13 @@ export default async function WeighbridgePage({ searchParams }: { searchParams: 
             href: "/weighbridge?tab=exceptions",
           },
           { key: "cycles", label: "RST cycles", href: "/weighbridge?tab=cycles" },
+          ...(hasRole(profile, ["admin", "management"]) ? [{ key: "machines", label: "Machines (API)", href: "/weighbridge?tab=machines" }] : []),
         ]}
       />
 
-      {tab === "cycles" ? (
+      {tab === "machines" && hasRole(profile, ["admin", "management"]) ? (
+        <MachinesTab isAdmin={hasRole(profile, ["admin"])} />
+      ) : tab === "cycles" ? (
         <CyclesTab cycles={cycles ?? []} canManage={hasRole(profile, ["admin", "management"])} />
       ) : (
         <div className={sp.id ? "grid gap-6 xl:grid-cols-[1fr_400px]" : ""}>
@@ -427,6 +431,71 @@ function CyclesTab({
           </form>
         </Card>
       )}
+    </div>
+  );
+}
+
+async function MachinesTab({ isAdmin }: { isAdmin: boolean }) {
+  const { supabase } = await requireModule("weighbridge");
+  const [{ data: devices }, { data: live }] = await Promise.all([
+    supabase.from("weighbridge_devices").select("*").order("created_at", { ascending: false }),
+    supabase.from("weighbridge_live").select("device_id, weight_kg, received_at"),
+  ]);
+  return (
+    <div className="grid gap-6 xl:grid-cols-[1fr_380px]">
+      <Card title="Weighbridge machines">
+        {!devices?.length ? (
+          <Empty>No machine connected yet. Create an API key and give it to the weighbridge software vendor.</Empty>
+        ) : (
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Machine</th>
+                <th>Key</th>
+                <th>Last heard</th>
+                <th className="num">Live weight</th>
+                <th>Status</th>
+                {isAdmin && <th />}
+              </tr>
+            </thead>
+            <tbody>
+              {devices.map((d) => {
+                const l = live?.find((x) => x.device_id === d.id);
+                return (
+                  <tr key={d.id} className={d.active ? "" : "opacity-60"}>
+                    <td className="font-semibold text-ink">{d.name}</td>
+                    <td className="font-mono text-xs">{d.key_prefix}…</td>
+                    <td className="text-xs">{d.last_seen_at ? dateTime(d.last_seen_at) : "Never"}</td>
+                    <td className="num">{l ? wt(l.weight_kg) : "—"}</td>
+                    <td>{d.active ? <Badge tone="green">Active</Badge> : <Badge tone="slate">Revoked {date(d.revoked_at)}</Badge>}</td>
+                    {isAdmin && (
+                      <td>
+                        {d.active && (
+                          <form action={revokeDevice}>
+                            <input type="hidden" name="id" value={d.id} />
+                            <input type="hidden" name="name" value={d.name} />
+                            <button className="btn-danger py-1 text-xs">Revoke key</button>
+                          </form>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </Card>
+      <Card tone="#c08a24" title="Connect a machine">
+        <div className="space-y-3 p-4 text-[13px]">
+          <p>
+            The weighbridge software sends each weighing to the ERP. The vendor needs the API document (<code>docs/WEIGHBRIDGE_PUSH_API.md</code>) and one
+            API key per machine.
+          </p>
+          {isAdmin ? <NewDevice /> : <Note>Only the administrator can create or revoke keys.</Note>}
+          <p className="text-xs text-muted">If a key is lost or leaked, revoke it and create a new one. Revoking stops it at once.</p>
+        </div>
+      </Card>
     </div>
   );
 }

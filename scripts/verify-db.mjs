@@ -4,7 +4,7 @@
 import { PGlite } from "@electric-sql/pglite";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 const root = new URL("..", import.meta.url).pathname;
 const db = new PGlite();
@@ -32,6 +32,8 @@ const GRANTS = `
   revoke execute on function public.create_purchase_slip(uuid) from authenticated;
   revoke execute on function public.slip_recalc(uuid) from authenticated;
   revoke execute on function public.admin_delete_log(text, uuid, text, jsonb, text) from authenticated;
+  revoke execute on function public.wb_api_create_ticket(text, jsonb) from authenticated;
+  revoke execute on function public.wb_api_list_tickets(text, jsonb) from authenticated;
 `;
 
 let passed = 0;
@@ -1080,6 +1082,74 @@ async function main() {
     let msg = "";
     try { await db.query("delete from public.stock_movements where id = (select id from public.stock_movements limit 1)"); } catch (e) { msg = e.message; }
     check("stock rows still cannot be deleted outside the admin delete", /append-only/.test(msg), msg);
+  }
+
+  console.log("\nWeighbridge machine API (push)");
+  {
+    const sha = (k) => createHash("sha256").update(k).digest("hex");
+    const KEY = "srswb_test_" + randomUUID().replaceAll("-", "");
+    await expectError("only the admin can register a weighbridge machine", users.weighbridge_operator,
+      (tx) => tx.query("select public.wb_device_create('Kanta 1', $1, 'srswb_te')", [sha(KEY)]), /PERMISSION_DENIED/);
+    const dev = (await as(users.admin, (tx) => one(tx, "select public.wb_device_create('Kanta 1', $1, 'srswb_te') as id", [sha(KEY)]))).id;
+    const api = (fn, ...args) => one(db, `select public.${fn}(${args.map((_, i) => "$" + (i + 1)).join(", ")}) as r`, args).then((x) => x.r);
+    const apiErr = async (name, fn, args, re) => {
+      let msg = "";
+      try { await api(fn, ...args); } catch (e) { msg = e.message; }
+      check(name, re.test(msg), msg || "(no error)");
+    };
+    await apiErr("a wrong API key is refused", "wb_api_list_tickets", [sha("nope"), "{}"], /UNAUTHORISED/);
+    await expectError("browser users cannot call the machine API directly", users.admin,
+      (tx) => tx.query("select public.wb_api_list_tickets($1, '{}')", [sha(KEY)]), /permission denied/);
+
+    const first = await api("wb_api_create_ticket", sha(KEY),
+      JSON.stringify({ rst: 4401, vehicle_no: "up 32 ab 4401", vehicle_type: "Truck", direction: "inbound", gross_kg: 18250, ticket_ref: "K1-0001", weighed_at: new Date().toISOString() }));
+    check("POST first weight creates the ticket (awaiting QC, second weight pending)",
+      first.result === "created" && first.ticket.status === "awaiting_qc" && first.ticket.second_weight_pending === true &&
+      first.ticket.vehicle_no === "UP 32 AB 4401" && first.ticket.vehicle_type === "Truck", JSON.stringify(first));
+    const again = await api("wb_api_create_ticket", sha(KEY), JSON.stringify({ rst: 4401, vehicle_no: "UP32AB4401", direction: "inbound", gross_kg: 18250, ticket_ref: "K1-0001" }));
+    check("sending the same machine ticket again does not make a second ticket", again.result === "exists" && again.ticket.id === first.ticket.id);
+    await apiErr("the same ticket_ref on another truck is a conflict", "wb_api_create_ticket",
+      [sha(KEY), JSON.stringify({ rst: 9999, vehicle_no: "XX1", direction: "inbound", gross_kg: 100, ticket_ref: "K1-0001" })], /CONFLICT/);
+    await apiErr("direction is required", "wb_api_create_ticket", [sha(KEY), JSON.stringify({ rst: 4402, vehicle_no: "A1", gross_kg: 10 })], /VALIDATION: direction/);
+    await apiErr("a first weight is required", "wb_api_create_ticket", [sha(KEY), JSON.stringify({ rst: 4402, vehicle_no: "A1", direction: "inbound" })], /VALIDATION/);
+    await apiErr("bad numbers are a validation error, not a crash", "wb_api_create_ticket", [sha(KEY), JSON.stringify({ rst: "abc", vehicle_no: "A1", direction: "inbound", gross_kg: 1 })], /VALIDATION/);
+
+    await apiErr("second weight heavier than gross is refused", "wb_api_update_ticket", [sha(KEY), "K1-0001", JSON.stringify({ second_weight_kg: 19000 })], /VALIDATION: gross/);
+    const done = await api("wb_api_update_ticket", sha(KEY), "K1-0001", JSON.stringify({ second_weight_kg: 6250 }));
+    check("PUT second weight fills tare (found by the machine ticket number); net = 12000 kg",
+      done.result === "completed" && Number(done.ticket.tare_kg) === 6250 && Number(done.ticket.net_kg) === 12000 && done.ticket.second_weight_pending === false, JSON.stringify(done));
+    const same = await api("wb_api_update_ticket", sha(KEY), first.ticket.pid, JSON.stringify({ second_weight_kg: 6250 }));
+    check("sending the second weight again is 'unchanged' (found by PID)", same.result === "unchanged");
+    await apiErr("a different second weight later is a conflict, not an overwrite", "wb_api_update_ticket",
+      [sha(KEY), first.ticket.id, JSON.stringify({ tare_kg: 6300 })], /CONFLICT/);
+    await apiErr("unknown ticket is not found", "wb_api_update_ticket", [sha(KEY), "nope", JSON.stringify({ second_weight_kg: 1 })], /NOT_FOUND/);
+
+    // Outbound: tare first, gross second.
+    const out = await api("wb_api_create_ticket", sha(KEY), JSON.stringify({ rst: 4403, vehicle_no: "UP32CD4403", direction: "outbound", tare_kg: 7000, ticket_ref: "K1-0002" }));
+    const out2 = await api("wb_api_update_ticket", sha(KEY), "K1-0002", JSON.stringify({ second_weight_kg: 31000 }));
+    check("outbound: tare first, second weight becomes gross", out.result === "created" && Number(out2.ticket.gross_kg) === 31000 && Number(out2.ticket.net_kg) === 24000);
+
+    const list = await api("wb_api_list_tickets", sha(KEY), JSON.stringify({ vehicle_no: "up32ab", limit: 10 }));
+    check("GET filters by vehicle", list.total === 1 && list.tickets[0].rst === 4401, JSON.stringify(list).slice(0, 200));
+    const pend = await api("wb_api_list_tickets", sha(KEY), JSON.stringify({ pending: true, direction: "inbound" }));
+    check("GET pending second weight lists only incomplete inbound tickets", pend.tickets.every((t) => t.second_weight_pending && t.direction === "inbound"));
+    const byStatus = await api("wb_api_list_tickets", sha(KEY), JSON.stringify({ status: "awaiting_qc", rst: 4403 }));
+    check("GET filters by status and RST", byStatus.total === 1 && byStatus.tickets[0].ticket_ref === "K1-0002");
+    const page = await api("wb_api_list_tickets", sha(KEY), JSON.stringify({ limit: 1, offset: 1 }));
+    check("GET pages with limit / offset", page.limit === 1 && page.offset === 1 && page.tickets.length === 1 && page.total > 1);
+    check("GET returns no party or price details", !("party_id" in list.tickets[0]) && !("source_payload" in list.tickets[0]));
+    await apiErr("GET with a bad status is a validation error", "wb_api_list_tickets", [sha(KEY), JSON.stringify({ status: "nope" })], /VALIDATION/);
+
+    await api("wb_api_live", sha(KEY), JSON.stringify({ weight_kg: 18240.5, stable: true }));
+    await api("wb_api_live", sha(KEY), JSON.stringify({ weight_kg: 18250, stable: true }));
+    const live = await as(users.weighbridge_operator, (tx) => all(tx, "select * from public.weighbridge_live where device_id = $1", [dev]));
+    check("live weight keeps the latest reading, visible to the weighbridge operator", live.length === 1 && Number(live[0].weight_kg) === 18250 && live[0].stable === true);
+    check("operators outside the weighbridge cannot see live weight", (await as(users.foreman, (tx) => all(tx, "select * from public.weighbridge_live"))).length === 0);
+    const t = await one(db, "select device_id, capture_method from public.weighbridge_tickets where id = $1", [first.ticket.id]);
+    check("tickets remember which machine made them", t.device_id === dev && t.capture_method === "import");
+
+    await as(users.admin, (tx) => tx.query("select public.wb_device_revoke($1)", [dev]));
+    await apiErr("a revoked key stops working at once", "wb_api_live", [sha(KEY), JSON.stringify({ weight_kg: 1 })], /UNAUTHORISED/);
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);

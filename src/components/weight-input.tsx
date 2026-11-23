@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 /**
  * A weight entered in quintals that posts kilograms.
@@ -27,6 +27,15 @@ export function WeightInput({
   min?: string;
 }) {
   const [q, setQ] = useState(defaultKg == null || defaultKg === "" ? "" : String(Number(defaultKg) / 100));
+  // The live weighbridge reading can fill this box ("Use as gross / tare" in LiveWeight).
+  useEffect(() => {
+    const onUse = (e: Event) => {
+      const d = (e as CustomEvent<{ id: string; kg: number }>).detail;
+      if (d?.id === id) setQ(String(Math.round(d.kg) / 100));
+    };
+    window.addEventListener("wb-use-weight", onUse);
+    return () => window.removeEventListener("wb-use-weight", onUse);
+  }, [id]);
   const n = Number(q);
   const valid = q.trim() !== "" && Number.isFinite(n);
   // 2 decimal places of a quintal is 1 kg / 100, which is finer than any scale here.

@@ -5,6 +5,7 @@ import { TicketParty, type TicketSauda } from "@/components/ticket-party";
 import { TICKET_CAPTURERS } from "@/lib/roles";
 import { Card, Flash, Note, PageHeader } from "@/components/ui";
 import { WeightInput } from "@/components/weight-input";
+import { LiveWeight } from "@/components/live-weight";
 import { captureTicket } from "../actions";
 
 export default async function CaptureTicketPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
@@ -90,6 +91,7 @@ export default async function CaptureTicketPage({ searchParams }: { searchParams
             <input id="weighed_at" name="weighed_at" type="datetime-local" className="input" />
             <p className="mt-1 text-xs text-slate-500">Leave empty for now.</p>
           </div>
+          <LiveWeight />
           <WeightInput id="gross_kg" name="gross_kg" label="Gross weight" />
           <WeightInput id="tare_kg" name="tare_kg" label="Tare weight" />
           <div className="sm:col-span-2">

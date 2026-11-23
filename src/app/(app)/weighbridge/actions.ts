@@ -1,10 +1,12 @@
 "use server";
 
+import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getPlantId } from "@/lib/auth";
 import { back, optNum, optStr, str } from "@/lib/actions";
+import { KEY_PREFIX, hashKey } from "@/lib/weighbridge-api";
 
 export async function captureTicket(fd: FormData) {
   const rst = Number(str(fd, "rst"));
@@ -103,4 +105,24 @@ export async function startCycle(fd: FormData) {
   if (error) back(path, { error });
   revalidatePath("/weighbridge");
   back(path, { notice: `RST cycle ${label} started` });
+}
+
+/** Register a weighbridge machine. The key is shown once and only its hash is stored. */
+export async function createDevice(_prev: { key?: string; name?: string; error?: string } | null, fd: FormData) {
+  const name = str(fd, "name");
+  if (!name) return { error: "Name the machine, e.g. Kanta 1" };
+  const key = KEY_PREFIX + randomBytes(24).toString("base64url");
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("wb_device_create", { p_name: name, p_key_hash: hashKey(key), p_key_prefix: key.slice(0, 10) });
+  if (error) return { error: error.message };
+  revalidatePath("/weighbridge");
+  return { key, name };
+}
+
+export async function revokeDevice(fd: FormData) {
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("wb_device_revoke", { p_id: str(fd, "id") });
+  if (error) back("/weighbridge?tab=machines", { error });
+  revalidatePath("/weighbridge");
+  back("/weighbridge?tab=machines", { notice: `Key for ${str(fd, "name")} revoked. The machine can no longer send data.` });
 }

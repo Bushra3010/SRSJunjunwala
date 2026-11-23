@@ -81,3 +81,9 @@ Manual sending (opens WhatsApp with the slip text and link) works without setup.
 3. Set on Vercel: `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID` (optional: `WHATSAPP_SLIP_TEMPLATE`, `WHATSAPP_TEMPLATE_LANG`,
    `NEXT_PUBLIC_SITE_URL` for the link).
 4. Tick "Send automatically after payment" in Purchase slips → Slip parameters.
+
+## Weighbridge machine push API
+
+The weighbridge software can push weighings straight to the ERP (`/api/weighbridge/v1/tickets`, `.../tickets/{id}`,
+`.../live`). One API key per machine, created by the admin under Weighbridge → Machines (API); only its hash is stored.
+Contract for the vendor: [docs/WEIGHBRIDGE_PUSH_API.md](docs/WEIGHBRIDGE_PUSH_API.md). Needs `SUPABASE_SERVICE_ROLE_KEY` on the server.

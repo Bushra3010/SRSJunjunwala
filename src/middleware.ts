@@ -28,6 +28,9 @@ export async function middleware(request: NextRequest) {
 
   // The slip link sent to brokers opens without signing in (it only shows one slip, by its long random token).
   if (request.nextUrl.pathname.startsWith("/slip/")) return response;
+  // The weighbridge machine and the sync scheduler have no browser session: these routes check
+  // their own key (a machine API key, or WEIGHBRIDGE_SYNC_SECRET) before doing anything.
+  if (request.nextUrl.pathname.startsWith("/api/weighbridge/")) return response;
   const isLogin = request.nextUrl.pathname.startsWith("/login");
   // API callers get a JSON 401 instead of a redirect to the sign-in page.
   if (!user && request.nextUrl.pathname.startsWith("/api/")) {
