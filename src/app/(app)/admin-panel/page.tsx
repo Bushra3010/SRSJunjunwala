@@ -22,6 +22,7 @@ import { C } from "@/lib/palette";
 import { dateTime, num } from "@/lib/format";
 import { Badge, Card, Empty, Flash, KpiCard, PageHeader, RangeChip, StatCard, StatusBadge, WelcomeBanner } from "@/components/ui";
 import { GroupedBars, HatchedArea, Legend, RingDonut } from "@/components/panel-charts";
+import { MachineStatusBadge, lastHeard, machineHint, machineState } from "@/components/machine-status";
 
 type Dashboard = {
   trucks_month: number;
@@ -75,8 +76,16 @@ function delta(now: number, prev: number) {
 
 export default async function AdminDashboardPage() {
   const { supabase, profile } = await requireModule("admin");
-  const { data, error } = await supabase.rpc("admin_dashboard");
+  const [{ data, error }, { data: devices }, { data: live }] = await Promise.all([
+    supabase.rpc("admin_dashboard"),
+    supabase.from("weighbridge_devices").select("id, name, active, last_seen_at").eq("active", true).order("name"),
+    supabase.from("weighbridge_live").select("device_id, received_at"),
+  ]);
   const d = data as Dashboard | null;
+  const machines = (devices ?? []).map((m) => {
+    const heard = lastHeard(m, live?.find((x) => x.device_id === m.id)?.received_at);
+    return { ...m, heard, state: machineState(m, heard) };
+  });
 
   const firstName = (profile.full_name || profile.email || "").split(/[\s@]/)[0];
   const initials = (profile.full_name || profile.email || "?")
@@ -179,6 +188,33 @@ export default async function AdminDashboardPage() {
         You have <b className="text-accent">{d.pending_approvals}</b> QC record{d.pending_approvals === 1 ? "" : "s"} waiting for approval &amp;{" "}
         <b className="text-accent">{d.open_exceptions}</b> open ticket exception{d.open_exceptions === 1 ? "" : "s"}.
       </WelcomeBanner>
+
+      <Card
+        tone={C.gold}
+        title="Weighbridge machines"
+        className="mb-6"
+        actions={
+          <Link href="/weighbridge?tab=machines" className="inline-flex items-center gap-1 text-xs font-bold text-accent">
+            Manage <ArrowUpRight className="size-3.5" />
+          </Link>
+        }
+      >
+        {machines.length === 0 ? (
+          <Empty>No machine API key yet. Create one under Weighbridge → Machines (API).</Empty>
+        ) : (
+          <ul className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-4">
+            {machines.map((m) => (
+              <li key={m.id} className="rounded-lg border border-line p-3">
+                <p className="truncate text-[13px] font-bold text-ink">{m.name}</p>
+                <div className="mt-1.5">
+                  <MachineStatusBadge state={m.state} />
+                </div>
+                <p className="mt-1 text-[11px] text-muted">{machineHint(m.state, m.heard)}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
 
       <div className="mb-6 grid gap-5 xl:grid-cols-12">
         <div className="grid grid-cols-2 gap-4 md:grid-cols-4 xl:col-span-8">

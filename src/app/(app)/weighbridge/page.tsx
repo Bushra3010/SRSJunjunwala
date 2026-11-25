@@ -10,6 +10,7 @@ import { WeightInput } from "@/components/weight-input";
 import type { Ticket } from "@/lib/types";
 import { acceptTicket, cancelTicket, completeWeighing, revokeDevice, startCycle } from "./actions";
 import { NewDevice } from "./new-device";
+import { MachineStatusBadge, lastHeard, machineHint, machineState } from "@/components/machine-status";
 
 type SP = {
   tab?: string;
@@ -451,23 +452,32 @@ async function MachinesTab({ isAdmin }: { isAdmin: boolean }) {
             <thead>
               <tr>
                 <th>Machine</th>
-                <th>Key</th>
+                <th>Connection</th>
                 <th>Last heard</th>
                 <th className="num">Live weight</th>
-                <th>Status</th>
+                <th>Key</th>
                 {isAdmin && <th />}
               </tr>
             </thead>
             <tbody>
               {devices.map((d) => {
                 const l = live?.find((x) => x.device_id === d.id);
+                const heard = lastHeard(d, l?.received_at);
+                const state = machineState(d, heard);
                 return (
                   <tr key={d.id} className={d.active ? "" : "opacity-60"}>
                     <td className="font-semibold text-ink">{d.name}</td>
-                    <td className="font-mono text-xs">{d.key_prefix}…</td>
-                    <td className="text-xs">{d.last_seen_at ? dateTime(d.last_seen_at) : "Never"}</td>
-                    <td className="num">{l ? wt(l.weight_kg) : "—"}</td>
-                    <td>{d.active ? <Badge tone="green">Active</Badge> : <Badge tone="slate">Revoked {date(d.revoked_at)}</Badge>}</td>
+                    <td>
+                      <MachineStatusBadge state={state} />
+                      <p className="mt-1 text-[11px] text-muted">{machineHint(state, heard)}</p>
+                    </td>
+                    <td className="text-xs">{heard ? dateTime(heard) : "Never"}</td>
+                    <td className="num">{l && state === "connected" ? wt(l.weight_kg) : "—"}</td>
+                    <td className="text-xs">
+                      <span className="font-mono">{d.key_prefix}…</span>
+                      <br />
+                      {d.active ? <Badge tone="green">Key active</Badge> : <Badge tone="slate">Revoked {date(d.revoked_at)}</Badge>}
+                    </td>
                     {isAdmin && (
                       <td>
                         {d.active && (
@@ -493,6 +503,9 @@ async function MachinesTab({ isAdmin }: { isAdmin: boolean }) {
             API key per machine.
           </p>
           {isAdmin ? <NewDevice /> : <Note>Only the administrator can create or revoke keys.</Note>}
+          <p className="text-xs text-muted">
+            <b>Connected</b> = data received in the last 10 minutes. <b>Not connected yet</b> = the vendor has not used the key. Refresh the page to update.
+          </p>
           <p className="text-xs text-muted">If a key is lost or leaked, revoke it and create a new one. Revoking stops it at once.</p>
         </div>
       </Card>
