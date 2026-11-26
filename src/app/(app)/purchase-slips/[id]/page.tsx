@@ -245,7 +245,10 @@ export default async function SlipPage({ params, searchParams }: { params: Promi
                     "No broker on this slip — type the number."
                   )}
                 </p>
-                <form action={openWhatsApp} target="_blank" className="flex gap-2">
+                {/* No target="_blank": React ignores it on a form with a server action and
+                    warns in the console. openWhatsApp logs the send, then redirects this tab
+                    to wa.me, which is what already happened. */}
+                <form action={openWhatsApp} className="flex gap-2">
                   <input type="hidden" name="id" value={id} />
                   <input name="phone" className="input" inputMode="tel" defaultValue={brokerPhone ? brokerPhone.slice(2) : ""} placeholder="Mobile number" aria-label="WhatsApp number" />
                   <button className="btn-accent shrink-0">
