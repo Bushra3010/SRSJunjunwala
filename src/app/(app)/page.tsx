@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { AlertTriangle, ClipboardCheck, FlaskConical, Plus, Scale, Timer, Truck, TruckIcon } from "lucide-react";
 import { requireModule } from "@/lib/auth";
-import { canAccess, type Role } from "@/lib/roles";
+import { canOpen, type Role } from "@/lib/roles";
 import { Card, Empty, Flash, IconDot, KpiCard, Note, PageHeader, RangeChip, StatusBadge, Tabs, WelcomeBanner } from "@/components/ui";
 import { Gauge, StackedBar } from "@/components/panel-charts";
 import { dateTime, minutesSince, num, startOfTodayIST, wt } from "@/lib/format";
@@ -21,7 +21,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
   const sp = await searchParams;
   const { supabase, profile } = await requireModule("overview");
   const role = profile.role as Role;
-  const seesTickets = canAccess(role, "weighbridge") || canAccess(role, "qc");
+  const seesTickets = canOpen(profile, "weighbridge") || canOpen(profile, "qc");
   const firstName = (profile.full_name || profile.email || "").split(/[\s@]/)[0];
   const initials = (profile.full_name || profile.email || "?")
     .split(/[\s@.]+/)
@@ -38,7 +38,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
         <WelcomeBanner initials={initials} title={`Welcome back, ${firstName}`}>
           Your modules are in the menu.
         </WelcomeBanner>
-        {canAccess(role, "processing") ? (
+        {canOpen(profile, "processing") ? (
           <Link href="/production" className="btn-primary">
             Open the production floor
           </Link>
@@ -125,7 +125,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
         title={`Welcome back, ${firstName}`}
         actions={
           <>
-            {canAccess(role, "weighbridge") && role !== "qc_head" && (
+            {canOpen(profile, "weighbridge") && role !== "qc_head" && (
               <Link href="/weighbridge/capture" className="btn-dark">
                 <Plus className="size-4" /> Capture ticket
               </Link>
@@ -270,7 +270,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
                   return (
                     <tr key={t.id} className="hover:bg-gray-50">
                       <td className="font-bold text-ink">
-                        {canAccess(role, "weighbridge") ? (
+                        {canOpen(profile, "weighbridge") ? (
                           <Link href={`/weighbridge?id=${t.id}`} className="hover:text-accent">
                             RST {t.rst}
                           </Link>

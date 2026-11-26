@@ -28,7 +28,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { canAccess, type NavKey, type Role } from "@/lib/roles";
+import { canOpen, type Access, type NavKey } from "@/lib/roles";
 import { LiveRefresh } from "@/components/live-refresh";
 
 type Icon = React.ComponentType<{ className?: string; strokeWidth?: number }>;
@@ -126,7 +126,7 @@ const SHORTCUTS: { key: NavKey; href: string; label: string; dot: string }[] = [
 ];
 
 export function AppShell({
-  role,
+  access,
   plantName,
   userName,
   roleLabel,
@@ -136,7 +136,7 @@ export function AppShell({
   signOut,
   children,
 }: {
-  role: Role | null;
+  access: Access;
   plantName: string;
   userName: string;
   roleLabel: string;
@@ -179,7 +179,7 @@ export function AppShell({
     });
 
   const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(href + "/"));
-  const searchTarget = canAccess(role, "weighbridge") ? "/weighbridge" : "/qc";
+  const searchTarget = canOpen(access, "weighbridge") ? "/weighbridge" : "/qc";
   const mini = collapsed && !mobileOpen;
 
   const sidebar = (
@@ -204,7 +204,7 @@ export function AppShell({
 
       <nav className="flex-1 overflow-y-auto px-3 py-4" aria-label="Main">
         {SECTIONS.map((sec) => {
-          const items = sec.items.filter((i) => canAccess(role, i.key));
+          const items = sec.items.filter((i) => canOpen(access, i.key));
           if (!items.length) return null;
           return (
             <div key={sec.title} className="mb-4">
@@ -212,7 +212,7 @@ export function AppShell({
               <ul className="space-y-0.5">
                 {items.map((item) => {
                   const Icon = item.icon;
-                  const kids = item.children?.filter((c) => canAccess(role, c.key)) ?? [];
+                  const kids = item.children?.filter((c) => canOpen(access, c.key)) ?? [];
                   const hasKids = kids.length > 1;
                   const active = hasKids ? kids.some((k) => isActive(k.href)) : isActive(item.href);
                   const rowClass = clsx(
@@ -258,11 +258,11 @@ export function AppShell({
           );
         })}
 
-        {!mini && SHORTCUTS.some((s) => canAccess(role, s.key)) && (
+        {!mini && SHORTCUTS.some((s) => canOpen(access, s.key)) && (
           <div className="mb-4">
             <div className="mb-2 px-3 text-[11px] font-bold tracking-[0.08em] text-[#a47a1c] uppercase">Shortcuts</div>
             <ul className="space-y-0.5">
-              {SHORTCUTS.filter((s) => canAccess(role, s.key)).map((s) => (
+              {SHORTCUTS.filter((s) => canOpen(access, s.key)).map((s) => (
                 <li key={s.href}>
                   <Link href={s.href} className="flex items-center gap-3 rounded-md px-3 py-2 text-[14px] font-semibold text-[#2c4a33] hover:bg-[#efe3c4] hover:text-[#14532d]">
                     <span className="size-2 rounded-full" style={{ background: s.dot }} aria-hidden />
@@ -320,7 +320,7 @@ export function AppShell({
             <span className="hidden items-center gap-1.5 rounded-md border border-[#e3d3a8] bg-white/70 px-2.5 py-1.5 text-xs font-semibold text-[#14532d] xl:inline-flex">
               <CalendarDays className="size-3.5" /> {today}
             </span>
-            {canAccess(role, "weighbridge") && (
+            {canOpen(access, "weighbridge") && (
               <Link href="/weighbridge?tab=exceptions" className="relative grid size-9 place-items-center rounded-md border border-[#e3d3a8] bg-white/70 text-[#1f6b32] hover:border-[#c08a24] hover:text-[#c08a24]" aria-label={`${exceptionCount} ticket exceptions`}>
                 <Bell className="size-4" />
                 {exceptionCount > 0 && (
@@ -328,7 +328,7 @@ export function AppShell({
                 )}
               </Link>
             )}
-            {canAccess(role, "admin") && (
+            {canOpen(access, "admin") && (
               <Link href="/admin" className="hidden size-9 place-items-center rounded-md border border-[#e3d3a8] bg-white/70 text-[#1f6b32] hover:border-[#c08a24] hover:text-[#c08a24] sm:grid" aria-label="Admin settings">
                 <Settings className="size-4" />
               </Link>

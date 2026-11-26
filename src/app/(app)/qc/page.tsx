@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Search } from "lucide-react";
 import { requireModule } from "@/lib/auth";
-import type { Role } from "@/lib/roles";
+import { NAV_ACCESS, rolesOf, type Role } from "@/lib/roles";
 import { Card, Empty, Flash, Note, PageHeader, StatusBadge, Tabs } from "@/components/ui";
 import { dateTime, minutesSince, num } from "@/lib/format";
 import type { Ticket } from "@/lib/types";
@@ -10,16 +10,18 @@ import { openQc } from "./actions";
 
 type SP = { tab?: string; q?: string; error?: string; notice?: string };
 
-function allowedDirections(role: Role) {
-  if (role === "qc_unloading") return ["inbound"];
-  if (role === "qc_loading") return ["outbound"];
-  return ["inbound", "outbound"];
+/** Unloading QC sees inbound, loading QC outbound; any other QC role (or both) sees both. */
+function allowedDirections(roles: Role[]) {
+  const qc = roles.filter((r) => NAV_ACCESS.qc.includes(r));
+  const dirs = new Set<string>();
+  qc.forEach((r) => (r === "qc_unloading" ? dirs.add("inbound") : r === "qc_loading" ? dirs.add("outbound") : (dirs.add("inbound"), dirs.add("outbound"))));
+  return ["inbound", "outbound"].filter((d) => dirs.has(d));
 }
 
 export default async function QcPage({ searchParams }: { searchParams: Promise<SP> }) {
   const sp = await searchParams;
   const { supabase, profile } = await requireModule("qc");
-  const dirs = allowedDirections(profile.role);
+  const dirs = allowedDirections(rolesOf(profile));
   const tab = dirs.includes(sp.tab ?? "") ? sp.tab! : dirs[0]!;
   const q = sp.q?.trim();
 

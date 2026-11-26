@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { GitBranch } from "lucide-react";
 import { Card, Empty, Field, Flash, PageHeader, StatusBadge } from "@/components/ui";
 import { BatchLink, CancelForm, CompleteForm, ProductionNav, Qty, StageChip, elapsedMinutes } from "@/components/production";
-import { requireModule } from "@/lib/auth";
+import { hasRole, requireModule } from "@/lib/auth";
 import { FAULT_REPORTERS, PRODUCTION_APPROVERS, PRODUCTION_QUALITY, STAGE_OPERATORS } from "@/lib/roles";
 import { dateTime } from "@/lib/format";
 import { MILL_STEPS, STAGE_META, eventLabel, findBatch, hours, loadMasters, q, type Batch } from "@/lib/production";
@@ -31,9 +31,8 @@ export default async function BatchPage({ params, searchParams }: { params: Prom
   type Rel = { id: string; batch_no: string; stage: Batch["stage"]; status: string; equipment_id: string | null; grade_id?: string | null };
   const eq = b.equipment_id ? m.equipmentById.get(b.equipment_id) : null;
   const snap = b.source_snapshot;
-  const role = profile.role;
-  const isOperator = STAGE_OPERATORS[b.stage].includes(role);
-  const isManager = PRODUCTION_APPROVERS.includes(role);
+  const isOperator = hasRole(profile, STAGE_OPERATORS[b.stage]);
+  const isManager = hasRole(profile, PRODUCTION_APPROVERS);
   const live = b.status !== "cancelled";
   const meta = STAGE_META[b.stage];
 
@@ -134,7 +133,7 @@ export default async function BatchPage({ params, searchParams }: { params: Prom
                     <button className="btn-secondary whitespace-nowrap">Approve quantity</button>
                   </form>
                 )}
-                {PRODUCTION_QUALITY.includes(role) && (
+                {hasRole(profile, PRODUCTION_QUALITY) && (
                   <details>
                     <summary className="btn-secondary cursor-pointer list-none">Record quality / moisture…</summary>
                     <form action={setQuality} className="mt-2 grid gap-2 rounded-md border border-line p-3 sm:grid-cols-2">
@@ -171,7 +170,7 @@ export default async function BatchPage({ params, searchParams }: { params: Prom
                     </form>
                   </details>
                 )}
-                {FAULT_REPORTERS.includes(role) && (
+                {hasRole(profile, FAULT_REPORTERS) && (
                   <details>
                     <summary className="btn-secondary cursor-pointer list-none">Report fault / downtime…</summary>
                     <form action={reportFault} className="mt-2 grid gap-2 rounded-md border border-line p-3 sm:grid-cols-2">
@@ -191,7 +190,7 @@ export default async function BatchPage({ params, searchParams }: { params: Prom
                   </details>
                 )}
                 {isManager && <CancelForm batch={b} back={here} />}
-                {!isOperator && !isManager && !PRODUCTION_QUALITY.includes(role) && <p className="text-[13px] text-muted">Read-only for your role.</p>}
+                {!isOperator && !isManager && !hasRole(profile, PRODUCTION_QUALITY) && <p className="text-[13px] text-muted">Read-only for your role.</p>}
               </div>
             </Card>
           )}

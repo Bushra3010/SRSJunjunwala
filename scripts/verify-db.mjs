@@ -1152,6 +1152,32 @@ async function main() {
     await apiErr("a revoked key stops working at once", "wb_api_live", [sha(KEY), JSON.stringify({ weight_kg: 1 })], /UNAUTHORISED/);
   }
 
+  // ------------------------------------------------------------------
+  // Per-user permissions: extra roles
+  // ------------------------------------------------------------------
+  console.log("\nPer-user permissions");
+  {
+    const has = (who, ...r) => as(who, (tx) => one(tx, "select public.has_role(variadic $1::public.app_role[]) as ok", [`{${r.join(",")}}`])).then((x) => x.ok);
+    check("a foreman is not a weighbridge operator by default", (await has(users.foreman, "weighbridge_operator")) === false);
+    await as(users.admin, (tx) => tx.query("update public.profiles set extra_roles = '{weighbridge_operator}' where id = $1", [users.foreman]));
+    check("an extra role counts in has_role()", (await has(users.foreman, "weighbridge_operator")) === true);
+    check("the main role still counts", (await has(users.foreman, "foreman")) === true);
+    const roles = await as(users.foreman, (tx) => one(tx, "select public.current_app_roles() as r"));
+    check("current_app_roles() lists the main role first, then the extras", JSON.stringify(roles.r) === JSON.stringify(["foreman", "weighbridge_operator"]) || String(roles.r) === "{foreman,weighbridge_operator}", String(roles.r));
+    const live = await as(users.foreman, (tx) => all(tx, "select * from public.weighbridge_live"));
+    check("the extra role opens that role's data (live weight)", live.length >= 1);
+    await expectError("administrator cannot be an extra role", users.admin,
+      (tx) => tx.query("update public.profiles set extra_roles = '{admin}' where id = $1", [users.foreman]), /profiles_extra_roles_not_admin/);
+    await expectError("a user cannot give themself extra roles", users.foreman,
+      async (tx) => { const r = await tx.query("update public.profiles set extra_roles = '{management}' where id = $1 returning id", [users.foreman]); if (!r.rows.length) throw new Error("no rows updated"); }, /no rows updated/);
+    await as(users.admin, (tx) => tx.query("update public.profiles set active = false where id = $1", [users.foreman]));
+    check("a deactivated user loses extra roles too", (await has(users.foreman, "weighbridge_operator")) === false);
+    await as(users.admin, (tx) => tx.query("update public.profiles set active = true, extra_roles = '{}' where id = $1", [users.foreman]));
+    check("removing the extra role takes the access away", (await has(users.foreman, "weighbridge_operator")) === false);
+    const listed = await as(users.admin, (tx) => one(tx, "select extra_roles, hidden_modules from public.admin_list_users() where id = $1", [users.foreman]));
+    check("admin_list_users() returns extra roles and hidden modules", listed && "extra_roles" in listed && "hidden_modules" in listed);
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 }

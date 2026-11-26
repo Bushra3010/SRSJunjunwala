@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { KeyRound, Mail, ShieldCheck, UserRound } from "lucide-react";
 import { getSession } from "@/lib/auth";
-import { NAV_ACCESS, ROLE_LABELS, type NavKey } from "@/lib/roles";
+import { NAV_KEYS, ROLE_LABELS, canOpen, type NavKey } from "@/lib/roles";
 import { C } from "@/lib/palette";
 import { Badge, Card, Flash, PageHeader } from "@/components/ui";
 import { dateTime } from "@/lib/format";
@@ -32,7 +32,7 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
   if (!session) redirect("/login");
   const { user, profile } = session;
   const role = profile?.role ?? null;
-  const modules = role ? (Object.keys(NAV_ACCESS) as NavKey[]).filter((k) => NAV_ACCESS[k].includes(role)) : [];
+  const modules = profile ? NAV_KEYS.filter((k) => canOpen(profile, k)) : [];
 
   return (
     <>
@@ -54,6 +54,12 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
                 <div className="flex items-center gap-2">
                   <ShieldCheck className="size-4 text-[#c08a24]" />
                   {role ? <Badge tone="navy">{ROLE_LABELS[role]}</Badge> : <Badge tone="amber">No access</Badge>}
+                  {role &&
+                    (profile?.extra_roles ?? []).map((r) => (
+                      <Badge key={r} tone="slate">
+                        + {ROLE_LABELS[r]}
+                      </Badge>
+                    ))}
                 </div>
                 <div className="flex items-center gap-2">
                   <UserRound className="size-4 text-[#3e6fc0]" />

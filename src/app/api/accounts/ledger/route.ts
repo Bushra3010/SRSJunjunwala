@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
-import { canAccess } from "@/lib/roles";
+import { canOpen } from "@/lib/roles";
 
 const uuid = (v: string | null) => (v && /^[0-9a-f-]{36}$/i.test(v) ? v : null);
 const cell = (v: unknown) => {
@@ -11,7 +11,7 @@ const cell = (v: unknown) => {
 /** GET /api/accounts/ledger?party=<id> | ?broker=<id> — party ledger as CSV (opens in Excel). */
 export async function GET(req: Request) {
   const session = await getSession();
-  if (!session?.profile?.active || !canAccess(session.profile.role, "accounts")) {
+  if (!session?.profile?.active || !canOpen(session.profile, "accounts")) {
     return NextResponse.json({ error: "Not allowed" }, { status: 403 });
   }
   const url = new URL(req.url);

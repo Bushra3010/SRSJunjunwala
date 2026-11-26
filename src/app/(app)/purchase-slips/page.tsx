@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Card, Empty, Flash, PageHeader, Tabs } from "@/components/ui";
-import { requireModule } from "@/lib/auth";
-import { ACCOUNT_EDITORS } from "@/lib/roles";
+import { hasRole, requireModule } from "@/lib/auth";
+import { ACCOUNT_EDITORS, rolesOf } from "@/lib/roles";
 import { STATUS_TONE, qtl, rs, slipDate, type Slip } from "@/lib/slips";
 import { buildSlip, enterDeduction, setKhad } from "./actions";
 
@@ -14,7 +14,7 @@ export default async function SlipsPage({ searchParams }: { searchParams: Promis
   const sp = await searchParams;
   const { supabase, profile } = await requireModule("purchase-slips");
   const tab = ["pending", "draft", "final", "paid", "cancelled"].includes(sp.tab ?? "") ? sp.tab! : "all";
-  const canEdit = ACCOUNT_EDITORS.includes(profile.role);
+  const canEdit = hasRole(profile, ACCOUNT_EDITORS);
 
   let query = supabase
     .from("purchase_slips")
@@ -33,7 +33,7 @@ export default async function SlipsPage({ searchParams }: { searchParams: Promis
   const { data: types } = await supabase.from("purchase_deduction_types").select("code, entry_roles, entered_later");
   const mayEnter = (code: string | null) => {
     const t = (types ?? []).find((x) => x.code === code);
-    return canEdit || (!!t?.entered_later && (t.entry_roles as string[]).includes(profile.role));
+    return canEdit || (!!t?.entered_later && rolesOf(profile).some((r) => (t.entry_roles as string[]).includes(r)));
   };
   // Posted unloading QC with no live slip (posted before slips existed, or the build failed).
   let missing: { id: string; pid: string; posted_at: string; weighbridge_tickets: { rst: number; vehicle_no: string } | null }[] = [];

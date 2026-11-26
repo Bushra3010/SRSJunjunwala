@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
-import { canAccess } from "@/lib/roles";
+import { canOpen } from "@/lib/roles";
 import { todayIST } from "@/lib/format";
 import { REPORTS, buildReport, toCsv, type ReportKey } from "@/lib/production-reports";
 
 /** GET /api/production/reports/:report?from=YYYY-MM-DD&to=YYYY-MM-DD[&format=json] — CSV (Excel) by default. */
 export async function GET(req: Request, { params }: { params: Promise<{ report: string }> }) {
   const session = await getSession();
-  if (!session?.profile?.active || !canAccess(session.profile.role, "processing")) {
+  if (!session?.profile?.active || !canOpen(session.profile, "processing")) {
     return NextResponse.json({ error: "Not allowed" }, { status: 403 });
   }
   const key = (await params).report as ReportKey;

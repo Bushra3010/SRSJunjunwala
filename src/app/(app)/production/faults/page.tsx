@@ -1,6 +1,6 @@
 import { Card, Empty, Flash, PageHeader } from "@/components/ui";
 import { ProductionNav } from "@/components/production";
-import { requireModule } from "@/lib/auth";
+import { hasRole, requireModule } from "@/lib/auth";
 import { FAULT_REPORTERS } from "@/lib/roles";
 import { dateTime } from "@/lib/format";
 import { hours, loadMasters } from "@/lib/production";
@@ -11,7 +11,7 @@ export const metadata = { title: "Faults & downtime · Production" };
 export default async function FaultsPage({ searchParams }: { searchParams: Promise<{ error?: string; notice?: string }> }) {
   const sp = await searchParams;
   const { profile, supabase } = await requireModule("processing");
-  const canReport = FAULT_REPORTERS.includes(profile.role);
+  const canReport = hasRole(profile, FAULT_REPORTERS);
   const m = await loadMasters();
   const { data } = await supabase
     .from("production_faults")

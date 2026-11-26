@@ -1,6 +1,6 @@
 import { Card, Empty, Flash, Note, PageHeader, Tabs } from "@/components/ui";
 import { ProductionNav } from "@/components/production";
-import { requireModule } from "@/lib/auth";
+import { hasRole, requireModule } from "@/lib/auth";
 import { PRODUCTION_APPROVERS } from "@/lib/roles";
 import { dateTime } from "@/lib/format";
 import { addOutputType, saveStandards, toggleOutputType } from "../actions";
@@ -13,7 +13,7 @@ type Std = { grade_id: string; std_pct: number; min_pct: number | null; max_pct:
 export default async function StandardsPage({ searchParams }: { searchParams: Promise<{ variety?: string; error?: string; notice?: string }> }) {
   const sp = await searchParams;
   const { profile, supabase } = await requireModule("processing");
-  const canEdit = PRODUCTION_APPROVERS.includes(profile.role);
+  const canEdit = hasRole(profile, PRODUCTION_APPROVERS);
   const [{ data: varieties }, { data: outputs }] = await Promise.all([
     supabase.from("varieties").select("id, code, name, std_tank_kg").eq("active", true).order("name"),
     supabase.from("rice_grades").select("id, code, name, kind, reference_pct, sort_order, active").order("sort_order"),

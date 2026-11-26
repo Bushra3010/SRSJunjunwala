@@ -27,7 +27,7 @@ import {
 } from "lucide-react";
 import { Flash } from "@/components/ui";
 import { LiveRefresh } from "@/components/live-refresh";
-import { requireModule } from "@/lib/auth";
+import { hasRole, requireModule } from "@/lib/auth";
 import { FAULT_REPORTERS, STAGE_OPERATORS } from "@/lib/roles";
 import { loadMasters, type Batch } from "@/lib/production";
 import { Clock, OnlineStatus, PressButton } from "../floor/floor-client";
@@ -82,8 +82,8 @@ function Bi({ hi, en, className = "" }: { hi: string; en: string; className?: st
 export default async function MillPage({ searchParams }: { searchParams: Promise<SP> }) {
   const sp = await searchParams;
   const { profile } = await requireModule("processing");
-  const canMill = STAGE_OPERATORS.milling.includes(profile.role);
-  const canFault = FAULT_REPORTERS.includes(profile.role);
+  const canMill = hasRole(profile, STAGE_OPERATORS.milling);
+  const canFault = hasRole(profile, FAULT_REPORTERS);
 
   const m = await loadMasters();
   const feedTanks = m.equipment.filter((e) => e.kind === "mill_feed_tank").sort((a, b) => (a.number ?? 0) - (b.number ?? 0));

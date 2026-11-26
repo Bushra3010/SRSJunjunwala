@@ -1,6 +1,6 @@
 import { Card, Empty, Flash, Note, PageHeader } from "@/components/ui";
 import { AccountsNav, VTYPE_LABEL } from "@/components/accounts";
-import { requireModule } from "@/lib/auth";
+import { hasRole, requireModule } from "@/lib/auth";
 import { ACCOUNT_EDITORS } from "@/lib/roles";
 import { loadVouchers, monthRange, validDate } from "@/lib/accounts";
 import { rupees } from "@/lib/tally";
@@ -15,7 +15,7 @@ type Line = { line_id: string; kind: string; variety: string; qty_kg: number; ra
 export default async function TallyPage({ searchParams }: { searchParams: Promise<SP> }) {
   const sp = await searchParams;
   const { supabase, profile } = await requireModule("accounts");
-  const canEdit = ACCOUNT_EDITORS.includes(profile.role);
+  const canEdit = hasRole(profile, ACCOUNT_EDITORS);
   const def = monthRange();
   const from = validDate(sp.from) ?? def.from;
   const to = validDate(sp.to) ?? def.to;

@@ -3,13 +3,15 @@ import { cache } from "react";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { backendReady } from "@/lib/supabase/env";
-import { canAccess, type NavKey, type Role } from "@/lib/roles";
+import { canOpen, hasAnyRole, type NavKey, type Role } from "@/lib/roles";
 
 export type Profile = {
   id: string;
   email: string | null;
   full_name: string;
   role: Role | null;
+  extra_roles: Role[];
+  hidden_modules: NavKey[];
   plant_id: string | null;
   active: boolean;
 };
@@ -22,11 +24,18 @@ export const getSession = cache(async () => {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return null;
-  const { data: profile } = await supabase
+  const res = await supabase
     .from("profiles")
-    .select("id, email, full_name, role, plant_id, active")
+    .select("id, email, full_name, role, extra_roles, hidden_modules, plant_id, active")
     .eq("id", user.id)
     .single<Profile>();
+  let profile = res.data;
+  // Before migration 27 is applied these columns don't exist yet: fall back to the main role only.
+  if (res.error && /extra_roles|hidden_modules/.test(res.error.message)) {
+    const old = await supabase.from("profiles").select("id, email, full_name, role, plant_id, active").eq("id", user.id).single();
+    profile = old.data ? ({ ...old.data, extra_roles: [], hidden_modules: [] } as Profile) : null;
+  }
+  if (profile) profile = { ...profile, extra_roles: profile.extra_roles ?? [], hidden_modules: profile.hidden_modules ?? [] };
   return { supabase, user, profile: profile ?? null };
 });
 
@@ -34,12 +43,13 @@ export const getSession = cache(async () => {
 export async function requireModule(key: NavKey) {
   const session = await getSession();
   if (!session) redirect("/login");
-  if (!session.profile?.active || !canAccess(session.profile.role, key)) redirect("/?denied=" + key);
+  if (!session.profile?.active || !canOpen(session.profile, key)) redirect("/?denied=" + key);
   return { ...session, profile: session.profile as Profile & { role: Role } };
 }
 
-export function hasRole(profile: Profile | null, roles: Role[]) {
-  return !!profile?.role && roles.includes(profile.role);
+/** True when the user's main role or one of their extra roles is in the list. */
+export function hasRole(profile: Profile | null, roles: readonly Role[]) {
+  return hasAnyRole(profile, roles);
 }
 
 export async function getPlantId(): Promise<string> {

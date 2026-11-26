@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
-import { ACCOUNT_EDITORS, canAccess } from "@/lib/roles";
+import { ACCOUNT_EDITORS, canOpen, hasAnyRole } from "@/lib/roles";
 import { errorMessage } from "@/lib/format";
 import { ledgerMasters, loadTallySettings, loadVouchers, toTallyVouchers, validDate } from "@/lib/accounts";
 import { mastersXml, vouchersXml } from "@/lib/tally";
@@ -26,8 +26,7 @@ function backTo(req: Request, from: string | null, to: string | null, flash: { e
  */
 export async function POST(req: Request) {
   const session = await getSession();
-  const role = session?.profile?.active ? session.profile.role : null;
-  if (!role || !ACCOUNT_EDITORS.includes(role)) return NextResponse.json({ error: "Not allowed" }, { status: 403 });
+  if (!session?.profile?.active || !hasAnyRole(session.profile, ACCOUNT_EDITORS)) return NextResponse.json({ error: "Not allowed" }, { status: 403 });
   const fd = await req.formData();
   const keys = fd.getAll("key").map(String).filter(Boolean);
   const from = validDate(String(fd.get("from") ?? ""));
@@ -60,7 +59,7 @@ async function exportFile(exportId: string) {
  */
 export async function GET(req: Request) {
   const session = await getSession();
-  if (!session?.profile?.active || !canAccess(session.profile.role, "accounts")) {
+  if (!session?.profile?.active || !canOpen(session.profile, "accounts")) {
     return NextResponse.json({ error: "Not allowed" }, { status: 403 });
   }
   const url = new URL(req.url);

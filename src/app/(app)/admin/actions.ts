@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { createClient as createAdminClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { getSession, getPlantId } from "@/lib/auth";
-import { ROLES } from "@/lib/roles";
+import { NAV_KEYS, ROLES, type Role } from "@/lib/roles";
 import { back, optNum, optStr, str } from "@/lib/actions";
 
 async function requireAdmin(path: string) {
@@ -47,6 +47,36 @@ export async function updateUser(fd: FormData) {
   }
   revalidatePath("/admin");
   back(path, { notice: before && before.active !== active ? (active ? "User reactivated — they can sign in again" : "User deactivated — sign-in is blocked") : "User updated" });
+}
+
+/**
+ * Per-user permissions: extra roles (each gives that role's access, checked again in the database)
+ * and modules switched off for this user. Administrators always see every module.
+ */
+export async function updatePermissions(fd: FormData) {
+  const id = str(fd, "id");
+  const path = `/admin?tab=users&edit=${id}`;
+  await requireAdmin(path);
+  const supabase = await createClient();
+  const { data: user } = await supabase.from("profiles").select("role").eq("id", id).single();
+  if (!user) back(path, { error: "User not found" });
+  if (!user.role) back(path, { error: "Give the user a main role first" });
+
+  const picked = new Set(fd.getAll("extra_roles").map(String));
+  const extra = ROLES.filter((r): r is Exclude<Role, "admin"> => picked.has(r) && r !== "admin" && r !== user.role);
+  const listed = new Set(fd.getAll("listed_module").map(String));
+  const shown = new Set(fd.getAll("module").map(String));
+  const hidden = NAV_KEYS.filter((k) => k !== "overview" && listed.has(k) && !shown.has(k));
+
+  const { error } = await supabase.from("profiles").update({ extra_roles: extra, hidden_modules: user.role === "admin" ? [] : hidden }).eq("id", id);
+  if (error) back(path, { error: /extra_roles|hidden_modules/.test(error.message) ? "Database not updated yet: run migration 27 (user permissions) in Supabase first." : error });
+  await supabase.rpc("record_user_event", {
+    p_user: id,
+    p_action: "permissions_changed",
+    p_reason: `Extra roles: ${extra.join(", ") || "none"} · Hidden modules: ${hidden.join(", ") || "none"}`,
+  });
+  revalidatePath("/admin");
+  back(path, { notice: "Permissions saved. They apply the next time the user opens a page." });
 }
 
 export async function resetPassword(fd: FormData) {

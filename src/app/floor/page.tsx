@@ -5,7 +5,7 @@ import { Droplets, Fan, House, Play, Square, TriangleAlert } from "lucide-react"
 import { Flash } from "@/components/ui";
 import { LiveRefresh } from "@/components/live-refresh";
 import type { UnloadedRow } from "@/components/production";
-import { requireModule } from "@/lib/auth";
+import { hasRole, requireModule } from "@/lib/auth";
 import { FAULT_REPORTERS, STAGE_OPERATORS } from "@/lib/roles";
 import { equipmentState, loadMasters, q, type Batch } from "@/lib/production";
 import { reportFault, startDryer, startSoakingStandard, stopDryer, stopSoaking } from "@/app/(app)/production/actions";
@@ -29,9 +29,9 @@ function since(iso: string | null | undefined) {
 export default async function FloorPage({ searchParams }: { searchParams: Promise<SP> }) {
   const sp = await searchParams;
   const { profile } = await requireModule("processing");
-  const canSoak = STAGE_OPERATORS.soaking.includes(profile.role);
-  const canDry = STAGE_OPERATORS.drying.includes(profile.role);
-  const canFault = FAULT_REPORTERS.includes(profile.role);
+  const canSoak = hasRole(profile, STAGE_OPERATORS.soaking);
+  const canDry = hasRole(profile, STAGE_OPERATORS.drying);
+  const canFault = hasRole(profile, FAULT_REPORTERS);
 
   const m = await loadMasters();
   const tanks = m.equipment.filter((e) => e.kind === "soaking_tank");

@@ -7,8 +7,8 @@ import { AdminDelete } from "@/components/admin-delete";
 import { deleteSlip } from "@/lib/admin-delete-actions";
 import { PrintButton } from "@/components/print-button";
 import { SlipDocument } from "@/components/slip-document";
-import { requireModule } from "@/lib/auth";
-import { ACCOUNT_EDITORS, SLIP_SENDERS, canAccess } from "@/lib/roles";
+import { hasRole, requireModule } from "@/lib/auth";
+import { ACCOUNT_EDITORS, SLIP_SENDERS, canOpen, rolesOf } from "@/lib/roles";
 import { dateTime, todayIST } from "@/lib/format";
 import { SLIP_SELECT, STATUS_TONE, rs, waPhone, type Slip, type SlipLine } from "@/lib/slips";
 import { slipLink } from "@/lib/slips-server";
@@ -25,8 +25,8 @@ export default async function SlipPage({ params, searchParams }: { params: Promi
   const { id } = await params;
   const sp = await searchParams;
   const { supabase, profile } = await requireModule("purchase-slips");
-  const canEdit = ACCOUNT_EDITORS.includes(profile.role);
-  const canSend = SLIP_SENDERS.includes(profile.role);
+  const canEdit = hasRole(profile, ACCOUNT_EDITORS);
+  const canSend = hasRole(profile, SLIP_SENDERS);
 
   const [{ data: slipRow }, { data: lineRows }, { data: sends }, { data: types }] = await Promise.all([
     supabase.from("purchase_slips").select(SLIP_SELECT + ", params, qc_id").eq("id", id).maybeSingle(),
@@ -46,7 +46,7 @@ export default async function SlipPage({ params, searchParams }: { params: Promi
     if (slip.status === "cancelled" || slip.status === "paid") return false;
     if (l.basis === "dhalta") return false; // set by choosing received / returned in Edit slip
     if (canEdit) return !!t?.entered_later || l.pending;
-    return slip.status === "draft" && !!t?.entered_later && (t.entry_roles as string[]).includes(profile.role);
+    return slip.status === "draft" && !!t?.entered_later && rolesOf(profile).some((r) => (t.entry_roles as string[]).includes(r));
   };
   const laterLines = lines.filter((l) => canEnter(l));
 
@@ -306,7 +306,7 @@ export default async function SlipPage({ params, searchParams }: { params: Promi
             </form>
           )}
           <p className="text-xs text-muted">
-            {canAccess(profile.role, "qc") && (
+            {canOpen(profile, "qc") && (
               <>
                 <Link href={`/qc/inbound/${slip.qc_id}`} className="underline">
                   QC record

@@ -67,8 +67,41 @@ export const NAV_ACCESS: Record<NavKey, Role[]> = {
   admin: ["admin", "management"],
 };
 
+export const NAV_KEYS = Object.keys(NAV_ACCESS) as NavKey[];
+
 export function canAccess(role: Role | null | undefined, key: NavKey) {
   return !!role && NAV_ACCESS[key].includes(role);
+}
+
+/** What a user may do: main role, extra roles and modules the administrator switched off. */
+export type Access = {
+  role: Role | null;
+  extra_roles?: Role[] | null;
+  hidden_modules?: string[] | null;
+  active?: boolean;
+};
+
+/** Main role first, then the extra roles. Mirrors current_app_roles() in the database. */
+export function rolesOf(a: Access | null | undefined): Role[] {
+  if (!a?.role || a.active === false) return [];
+  return [a.role, ...(a.extra_roles ?? []).filter((r) => r !== a.role)];
+}
+
+/** True when any of the user's roles is in the list. Mirrors has_role() in the database. */
+export function hasAnyRole(a: Access | null | undefined, roles: readonly Role[]) {
+  return rolesOf(a).some((r) => roles.includes(r));
+}
+
+/** Modules a user's roles allow, before the administrator's per-user switches. */
+export function modulesByRole(roles: Role[]) {
+  return NAV_KEYS.filter((k) => roles.some((r) => NAV_ACCESS[k].includes(r)));
+}
+
+/** Can this user open a module? Administrators always see everything; the dashboard is never hidden. */
+export function canOpen(a: Access | null | undefined, key: NavKey) {
+  if (!hasAnyRole(a, NAV_ACCESS[key])) return false;
+  if (key === "overview" || a!.role === "admin") return true;
+  return !(a!.hidden_modules ?? []).includes(key);
 }
 
 export const QC_REVIEWERS: Role[] = ["admin", "qc_head"];

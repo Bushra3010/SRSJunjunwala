@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Card, Empty, Flash, PageHeader, StatusBadge } from "@/components/ui";
 import { BatchFilters, BatchLink, ProductionNav, Qty, UnloadedSummary, type UnloadedRow } from "@/components/production";
-import { requireModule } from "@/lib/auth";
+import { hasRole, requireModule } from "@/lib/auth";
 import { STAGE_OPERATORS } from "@/lib/roles";
 import { dateTime } from "@/lib/format";
 import { loadMasters, stageHistory, type StageSP } from "@/lib/production";
@@ -27,7 +27,7 @@ type Line = {
 export default async function ReceiptsPage({ searchParams }: { searchParams: Promise<StageSP> }) {
   const sp = await searchParams;
   const { profile, supabase } = await requireModule("processing");
-  const canLoad = STAGE_OPERATORS.soaking.includes(profile.role);
+  const canLoad = hasRole(profile, STAGE_OPERATORS.soaking);
   const [{ data: lines, error }, history, m, unloadedRes] = await Promise.all([
     supabase.rpc("production_receivable_lines"),
     stageHistory("receipt", sp),

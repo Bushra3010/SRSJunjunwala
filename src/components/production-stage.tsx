@@ -16,7 +16,7 @@ import {
   UnloadedSummary,
   type UnloadedRow,
 } from "@/components/production";
-import { requireModule } from "@/lib/auth";
+import { hasRole, requireModule } from "@/lib/auth";
 import { PRODUCTION_APPROVERS, STAGE_OPERATORS } from "@/lib/roles";
 import { dateTime } from "@/lib/format";
 import {
@@ -91,8 +91,8 @@ export async function StageScreen({ stage, sp }: { stage: Stage; sp: StageSP }) 
   const { profile } = await requireModule("processing");
   const cfg = CONFIG[stage];
   const meta = STAGE_META[stage];
-  const canOperate = STAGE_OPERATORS[stage].includes(profile.role);
-  const canManage = PRODUCTION_APPROVERS.includes(profile.role);
+  const canOperate = hasRole(profile, STAGE_OPERATORS[stage]);
+  const canManage = hasRole(profile, PRODUCTION_APPROVERS);
   const m = await loadMasters();
   const equipment = m.equipment.filter((e) => cfg.kinds.includes(e.kind));
   const [history, state, ready, unloadedRes] = await Promise.all([

@@ -3,7 +3,7 @@ import { AppShell } from "@/components/sidebar";
 import { SetupRequired } from "@/components/setup-required";
 import { backendReady } from "@/lib/supabase/env";
 import { getSession } from "@/lib/auth";
-import { canAccess, ROLE_LABELS } from "@/lib/roles";
+import { canOpen, ROLE_LABELS } from "@/lib/roles";
 import { signOut } from "../login/actions";
 import { todayIST, date } from "@/lib/format";
 
@@ -42,16 +42,16 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     .map((s) => s[0]!.toUpperCase())
     .join("");
 
-  const { count: exceptionCount } = canAccess(profile.role, "weighbridge")
+  const { count: exceptionCount } = canOpen(profile, "weighbridge")
     ? await supabase.from("weighbridge_tickets").select("id", { count: "exact", head: true }).in("status", ["exception", "duplicate"])
     : { count: 0 };
 
   return (
     <AppShell
-      role={profile.role}
+      access={{ role: profile.role, extra_roles: profile.extra_roles, hidden_modules: profile.hidden_modules }}
       plantName={plant?.name ?? "Plant"}
       userName={profile.full_name || profile.email || ""}
-      roleLabel={ROLE_LABELS[profile.role]}
+      roleLabel={ROLE_LABELS[profile.role] + (profile.extra_roles.length ? ` +${profile.extra_roles.length}` : "")}
       initials={initials}
       exceptionCount={exceptionCount ?? 0}
       today={date(todayIST())}

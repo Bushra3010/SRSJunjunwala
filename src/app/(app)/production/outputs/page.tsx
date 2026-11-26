@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Card, Empty, Flash, PageHeader, StatusBadge } from "@/components/ui";
 import { BatchFilters, BatchLink, CancelForm, ProductionNav, Qty } from "@/components/production";
-import { requireModule } from "@/lib/auth";
+import { hasRole, requireModule } from "@/lib/auth";
 import { PRODUCTION_APPROVERS, PRODUCTION_QUALITY, STAGE_OPERATORS } from "@/lib/roles";
 import { dateTime } from "@/lib/format";
 import { loadMasters, q, readyBatches, stageHistory, type StageSP } from "@/lib/production";
@@ -12,9 +12,9 @@ export const metadata = { title: "Final output · Production" };
 export default async function OutputsPage({ searchParams }: { searchParams: Promise<StageSP> }) {
   const sp = await searchParams;
   const { profile, supabase } = await requireModule("processing");
-  const canRecord = STAGE_OPERATORS.output.includes(profile.role);
-  const canApprove = PRODUCTION_APPROVERS.includes(profile.role);
-  const canQuality = PRODUCTION_QUALITY.includes(profile.role);
+  const canRecord = hasRole(profile, STAGE_OPERATORS.output);
+  const canApprove = hasRole(profile, PRODUCTION_APPROVERS);
+  const canQuality = hasRole(profile, PRODUCTION_QUALITY);
   const [m, ready, history, locs] = await Promise.all([
     loadMasters(),
     readyBatches("milling"),

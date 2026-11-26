@@ -1,6 +1,6 @@
 import { Card, Empty, Flash, Note, PageHeader } from "@/components/ui";
 import { AccountsNav } from "@/components/accounts";
-import { requireModule } from "@/lib/auth";
+import { hasRole, requireModule } from "@/lib/auth";
 import { ACCOUNT_EDITORS } from "@/lib/roles";
 import { addBank, saveTallySettings, setTallyLedger, updateBank } from "../actions";
 
@@ -9,7 +9,7 @@ export const metadata = { title: "Tally settings · Accounts" };
 export default async function TallySettingsPage({ searchParams }: { searchParams: Promise<{ error?: string; notice?: string }> }) {
   const sp = await searchParams;
   const { supabase, profile } = await requireModule("accounts");
-  const canEdit = ACCOUNT_EDITORS.includes(profile.role);
+  const canEdit = hasRole(profile, ACCOUNT_EDITORS);
   const [{ data: settings }, { data: banks }, { data: parties }, { data: brokers }] = await Promise.all([
     supabase.from("tally_settings").select("key, value, label").order("sort_order"),
     supabase.from("bank_accounts").select("id, name, tally_ledger, account_last4, active").order("name"),

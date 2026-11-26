@@ -3,7 +3,7 @@ import { Card, Empty, Flash, Note, PageHeader } from "@/components/ui";
 import { AdminDelete } from "@/components/admin-delete";
 import { deletePayment } from "@/lib/admin-delete-actions";
 import { AccountsNav } from "@/components/accounts";
-import { requireModule } from "@/lib/auth";
+import { hasRole, requireModule } from "@/lib/auth";
 import { ACCOUNT_EDITORS } from "@/lib/roles";
 import { rupees } from "@/lib/tally";
 import { date, todayIST } from "@/lib/format";
@@ -16,7 +16,7 @@ const MODES = ["NEFT", "RTGS", "IMPS", "UPI", "Cheque", "Cash", "Other"];
 export default async function PaymentsPage({ searchParams }: { searchParams: Promise<{ error?: string; notice?: string; kind?: string }> }) {
   const sp = await searchParams;
   const { supabase, profile } = await requireModule("accounts");
-  const canEdit = ACCOUNT_EDITORS.includes(profile.role);
+  const canEdit = hasRole(profile, ACCOUNT_EDITORS);
   const kind = sp.kind === "receipt" ? "receipt" : "payment";
   const [{ data: parties }, { data: brokers }, { data: banks }, { data: list }, { data: exported }] = await Promise.all([
     supabase.from("parties").select("id, name, kind").eq("active", true).order("name"),

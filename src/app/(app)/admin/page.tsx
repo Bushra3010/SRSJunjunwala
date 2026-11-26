@@ -1,11 +1,11 @@
 import { requireModule, hasRole } from "@/lib/auth";
-import { NAV_ACCESS, ROLES, ROLE_LABELS, type NavKey, type Role } from "@/lib/roles";
+import { NAV_ACCESS, NAV_KEYS, ROLES, ROLE_LABELS, canOpen, modulesByRole, rolesOf, type NavKey, type Role } from "@/lib/roles";
 import { C, rot } from "@/lib/palette";
 import Link from "next/link";
 import { Building2, Handshake, LogIn, Plus, Search, ShieldCheck, Store, UserCheck, Users as UsersIcon, Warehouse, Wheat } from "lucide-react";
 import { AppCard, Badge, Card, Empty, Flash, Note, PageHeader, Section, StatCard, Tabs, Toggle } from "@/components/ui";
 import { dateTime, num } from "@/lib/format";
-import { addMaster, createUser, resetPassword, toggleMaster, updateSetting, updateUser, updateVariety } from "./actions";
+import { addMaster, createUser, resetPassword, toggleMaster, updatePermissions, updateSetting, updateUser, updateVariety } from "./actions";
 
 type SP = { tab?: string; error?: string; notice?: string; q?: string; role?: string; status?: string; edit?: string };
 
@@ -43,6 +43,8 @@ type UserRow = {
   email: string;
   full_name: string;
   role: Role | null;
+  extra_roles?: Role[] | null;
+  hidden_modules?: string[] | null;
   plant_id: string | null;
   active: boolean;
   created_at: string;
@@ -81,7 +83,7 @@ async function Users({ isAdmin, supabase, sp, meId }: { isAdmin: boolean; supaba
   const users = all.filter(
     (u) =>
       (!q || u.full_name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q)) &&
-      (!sp.role || (sp.role === "none" ? !u.role : u.role === sp.role)) &&
+      (!sp.role || (sp.role === "none" ? !u.role : u.role === sp.role || (u.extra_roles ?? []).includes(sp.role as Role))) &&
       (!sp.status || (sp.status === "active" ? u.active : !u.active)),
   );
   const editing = sp.edit ? all.find((u) => u.id === sp.edit) : undefined;
@@ -167,7 +169,20 @@ async function Users({ isAdmin, supabase, sp, meId }: { isAdmin: boolean; supaba
                           </span>
                         </span>
                       </td>
-                      <td>{u.role ? <Badge tone="navy">{ROLE_LABELS[u.role]}</Badge> : <Badge tone="amber">No access</Badge>}</td>
+                      <td>
+                        <span className="flex flex-wrap gap-1">
+                          {u.role ? <Badge tone="navy">{ROLE_LABELS[u.role]}</Badge> : <Badge tone="amber">No access</Badge>}
+                          {u.role &&
+                            (u.extra_roles ?? []).map((r) => (
+                              <Badge key={r} tone="slate">
+                                + {ROLE_LABELS[r]}
+                              </Badge>
+                            ))}
+                          {u.role && u.role !== "admin" && (u.hidden_modules ?? []).length > 0 && (
+                            <Badge tone="amber">{(u.hidden_modules ?? []).length} module{(u.hidden_modules ?? []).length === 1 ? "" : "s"} off</Badge>
+                          )}
+                        </span>
+                      </td>
                       <td>{u.active ? <Badge tone="green">Active</Badge> : <Badge tone="red">Deactivated</Badge>}</td>
                       <td className="text-xs whitespace-nowrap">{u.last_sign_in_at ? dateTime(u.last_sign_in_at) : "Never"}</td>
                       <td className="text-xs whitespace-nowrap">{dateTime(u.created_at)}</td>
@@ -245,6 +260,8 @@ async function Users({ isAdmin, supabase, sp, meId }: { isAdmin: boolean; supaba
                 </form>
               </Card>
 
+              <Permissions user={editing} />
+
               <Card tone={C.terracotta} title="Reset password">
                 <form action={resetPassword} className="space-y-3 p-4">
                   <input type="hidden" name="id" value={editing.id} />
@@ -308,7 +325,7 @@ async function Users({ isAdmin, supabase, sp, meId }: { isAdmin: boolean; supaba
                 <li key={r} className="px-4 py-2.5">
                   <div className="text-[13px] font-bold text-ink">{ROLE_LABELS[r]}</div>
                   <div className="mt-0.5 text-xs text-muted">
-                    {(Object.keys(NAV_ACCESS) as NavKey[])
+                    {NAV_KEYS
                       .filter((k) => NAV_ACCESS[k].includes(r))
                       .map((k) => MODULE_LABELS[k])
                       .join(" · ")}
@@ -320,6 +337,104 @@ async function Users({ isAdmin, supabase, sp, meId }: { isAdmin: boolean; supaba
         </div>
       </div>
     </>
+  );
+}
+
+/** Admin → Users & roles → Permissions: extra roles and modules switched off for one user. */
+function Permissions({ user }: { user: UserRow }) {
+  if (!user.role) {
+    return (
+      <Card tone={C.green} title="Permissions">
+        <div className="p-4">
+          <Note>Give the user a main role first, then set extra permissions here.</Note>
+        </div>
+      </Card>
+    );
+  }
+  const extra = user.extra_roles ?? [];
+  const hidden = user.hidden_modules ?? [];
+  const isAdminUser = user.role === "admin";
+  const allowed = modulesByRole(rolesOf({ ...user, active: true }));
+  const access = { role: user.role, extra_roles: extra, hidden_modules: hidden };
+  const finalModules = NAV_KEYS.filter((k) => canOpen(access, k));
+
+  return (
+    <Card tone={C.green} title="Permissions">
+      <form action={updatePermissions} className="space-y-4 p-4">
+        <input type="hidden" name="id" value={user.id} />
+
+        <div className="rounded-md border border-line bg-gray-50 p-3">
+          <p className="text-xs font-bold text-muted">Can open now</p>
+          <div className="mt-1.5 flex flex-wrap gap-1">
+            {finalModules.map((k) => (
+              <Badge key={k} tone="green">
+                {MODULE_LABELS[k]}
+              </Badge>
+            ))}
+          </div>
+        </div>
+
+        <fieldset>
+          <legend className="label">Extra roles</legend>
+          <p className="mb-2 text-xs text-muted">
+            Main role: <b className="text-ink">{ROLE_LABELS[user.role]}</b>. Tick more roles to give this user their work too. Each role also opens its data in
+            the database.
+          </p>
+          <ul className="max-h-64 space-y-1 overflow-y-auto rounded-md border border-line p-2">
+            {ROLES.filter((r) => r !== "admin" && r !== user.role).map((r) => (
+              <li key={r}>
+                <label className="flex items-start gap-2 rounded px-1.5 py-1 hover:bg-gray-50">
+                  <input type="checkbox" name="extra_roles" value={r} defaultChecked={extra.includes(r)} className="mt-0.5 size-4 shrink-0 accent-[#1f6b32]" />
+                  <span className="min-w-0">
+                    <span className="block text-[13px] font-semibold text-ink">{ROLE_LABELS[r]}</span>
+                    <span className="block text-[11px] text-muted">
+                      {NAV_KEYS.filter((k) => k !== "overview" && NAV_ACCESS[k].includes(r))
+                        .map((k) => MODULE_LABELS[k])
+                        .join(" · ")}
+                    </span>
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        </fieldset>
+
+        <fieldset>
+          <legend className="label">Modules</legend>
+          {isAdminUser ? (
+            <p className="text-xs text-muted">Administrators always see every module.</p>
+          ) : (
+            <>
+              <p className="mb-2 text-xs text-muted">Untick a module to hide it from this user. Modules their roles don&apos;t allow are greyed out.</p>
+              <ul className="grid grid-cols-2 gap-1">
+                {NAV_KEYS.filter((k) => k !== "overview").map((k) => {
+                  const ok = allowed.includes(k);
+                  return (
+                    <li key={k}>
+                      <label className={`flex items-center gap-2 rounded px-1.5 py-1 text-[13px] ${ok ? "font-semibold text-ink hover:bg-gray-50" : "text-gray-400"}`}>
+                        {ok && <input type="hidden" name="listed_module" value={k} />}
+                        <input
+                          type="checkbox"
+                          name="module"
+                          value={k}
+                          disabled={!ok}
+                          defaultChecked={ok && !hidden.includes(k)}
+                          className="size-4 shrink-0 accent-[#1f6b32]"
+                        />
+                        {MODULE_LABELS[k]}
+                      </label>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          )}
+        </fieldset>
+
+        <button className="btn-primary w-full">Save permissions</button>
+        <p className="text-[11px] text-muted">After changing roles, save once more if you want to switch off a module the new role adds.</p>
+      </form>
+    </Card>
   );
 }
 
