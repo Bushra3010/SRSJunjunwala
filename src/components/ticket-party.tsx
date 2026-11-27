@@ -5,7 +5,7 @@ import { useState } from "react";
 export type TicketSauda = {
   line_id: string;
   label: string;
-  party_id: string;
+  party_id: string | null;
   broker_id: string | null;
 };
 export type Option = { id: string; name: string };
@@ -55,7 +55,7 @@ export function TicketParty({
     setLineId(id);
     const s = saudas.find((x) => x.line_id === id);
     if (s) {
-      setPartyId(s.party_id);
+      setPartyId(s.party_id ?? "");
       setBrokerId(s.broker_id ?? "");
     }
   };
@@ -96,10 +96,10 @@ export function TicketParty({
 
       <div>
         <label className="label" htmlFor="party_id">
-          {inbound ? "Party (supplier)" : "Party (customer)"} *
+          {inbound ? "Party (supplier)" : "Party (customer)"}
         </label>
-        <select id="party_id" name="party_id" className="input" required value={partyId} onChange={(e) => setPartyId(e.target.value)}>
-          <option value="">Select</option>
+        <select id="party_id" name="party_id" className="input" value={partyId} onChange={(e) => setPartyId(e.target.value)}>
+          <option value="">{inbound ? "Not known yet" : "Select"}</option>
           {partyOptions.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
@@ -113,7 +113,7 @@ export function TicketParty({
           Broker
         </label>
         <select id="broker_id" name="broker_id" className="input" value={brokerId} onChange={(e) => setBrokerId(e.target.value)}>
-          <option value="">No broker</option>
+          <option value="">No broker (no brokerage)</option>
           {brokers.map((b) => (
             <option key={b.id} value={b.id}>
               {b.name}

@@ -117,6 +117,7 @@ const SECTIONS: { title: string; items: Item[] }[] = [
 ];
 
 const SHORTCUTS: { key: NavKey; href: string; label: string; dot: string }[] = [
+  { key: "weighbridge", href: "/weighbridge/assign", label: "Assign sauda (weighbridge)", dot: "#c08a24" },
   { key: "weighbridge", href: "/weighbridge?tab=exceptions", label: "Ticket exceptions", dot: "#d10b0b" },
   { key: "qc", href: "/qc", label: "QC work queue", dot: "#0a8f44" },
   { key: "qc", href: "/purchase-qc", label: "Purchase QC (phone)", dot: "#13284b" },

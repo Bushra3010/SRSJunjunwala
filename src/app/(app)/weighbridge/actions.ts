@@ -21,9 +21,11 @@ export async function captureTicket(fd: FormData) {
   if (direction !== "inbound" && direction !== "outbound") back("/weighbridge/capture", { error: "Choose inbound or outbound" });
   if (Number.isNaN(gross) || Number.isNaN(tare)) back("/weighbridge/capture", { error: "Weights must be numbers" });
   if (gross === null && tare === null) back("/weighbridge/capture", { error: "Enter at least the first weight" });
-  // The QC man no longer picks these, so the ticket has to carry them.
+  // The QC man no longer picks these, so the ticket carries them. Party and broker are optional
+  // (no broker = no brokerage; the party may not be known yet).
   const party = optStr(fd, "party_id");
-  if (!party) back("/weighbridge/capture", { error: "Choose the party" });
+  const broker = optStr(fd, "broker_id");
+  const poLine = optStr(fd, "po_line_id");
 
   const supabase = await createClient();
   const { data, error } = await supabase
@@ -40,14 +42,18 @@ export async function captureTicket(fd: FormData) {
       weighed_at: weighedAt ? new Date(`${weighedAt}:00+05:30`).toISOString() : new Date().toISOString(),
       capture_method: "manual",
       source_payload: optStr(fd, "source_payload"),
-      party_id: party,
-      broker_id: optStr(fd, "broker_id"),
-      po_line_id: optStr(fd, "po_line_id"),
+      party_id: poLine ? null : party,
+      broker_id: poLine ? null : broker,
     })
     .select("id, pid, status, exception_reason")
     .single();
 
   if (error) back("/weighbridge/capture", { error });
+  // A sauda goes through the same check as the operator screen: open PO, its party filled in.
+  if (poLine) {
+    const { error: sErr } = await supabase.rpc("set_ticket_parties", { p_ticket: data.id, p_party: party, p_broker: broker, p_po_line: poLine });
+    if (sErr) redirect(`/weighbridge/assign?t=${data.id}&error=${encodeURIComponent(`Ticket ${data.pid} saved, but the sauda was not: ${sErr.message}`)}`);
+  }
   revalidatePath("/weighbridge");
   revalidatePath("/");
   const notice =
@@ -125,4 +131,23 @@ export async function revokeDevice(fd: FormData) {
   if (error) back("/weighbridge?tab=machines", { error });
   revalidatePath("/weighbridge");
   back("/weighbridge?tab=machines", { notice: `Key for ${str(fd, "name")} revoked. The machine can no longer send data.` });
+}
+
+/** Weighbridge operator screen: put the truck on a sauda (PO). Broker optional = no brokerage. */
+export async function assignSauda(fd: FormData) {
+  const ticket = str(fd, "ticket_id");
+  const here = `/weighbridge/assign?t=${ticket}`;
+  const poLine = optStr(fd, "po_line_id");
+  if (!poLine) back(here, { error: "Choose the PO" });
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("set_ticket_parties", {
+    p_ticket: ticket,
+    p_party: null,
+    p_broker: optStr(fd, "broker_id"),
+    p_po_line: poLine,
+  });
+  if (error) back(here, { error });
+  revalidatePath("/weighbridge");
+  revalidatePath("/purchase-qc");
+  back("/weighbridge/assign", { notice: `RST ${str(fd, "rst")} is on ${str(fd, "po_no")}. It goes to QC next.` });
 }

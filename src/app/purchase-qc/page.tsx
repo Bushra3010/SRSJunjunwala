@@ -62,6 +62,12 @@ export default async function PurchaseQcPage({ searchParams }: { searchParams: P
         qc.broker_id ? supabase.from("brokers").select("name").eq("id", qc.broker_id).maybeSingle() : Promise.resolve({ data: null }),
       ]);
       const { data: slip } = await supabase.from("purchase_slips").select("id, slip_no").eq("qc_id", qc.id).neq("status", "cancelled").maybeSingle();
+      // The weighbridge operator chose the variety with the sauda; start the QC form on it.
+      let saudaVariety: string | undefined;
+      if (editable && !line && t.po_line_id) {
+        const { data: s } = await supabase.rpc("weighbridge_open_saudas", { p_direction: "inbound" });
+        saudaVariety = ((s ?? []) as { line_id: string; variety_id: string }[]).find((x) => x.line_id === t.po_line_id)?.variety_id;
+      }
       let form: React.ReactNode = null;
       if (editable) {
         const [locations, varieties, moisture] = await Promise.all([
@@ -78,7 +84,7 @@ export default async function PurchaseQcPage({ searchParams }: { searchParams: P
             moisture={moisture}
             initial={{
               location_id: qc.location_id ?? "",
-              variety_id: line?.variety_id ?? "",
+              variety_id: line?.variety_id ?? saudaVariety ?? "",
               po_line_id: line?.po_line_id ?? t.po_line_id ?? "",
               moisture_pct: line ? String(line.moisture_pct) : "",
               bag_status: qc.bag_status === "returned" ? "returned" : "received",

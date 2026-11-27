@@ -35,6 +35,14 @@ export default async function WeighbridgePage({ searchParams }: { searchParams: 
   const { data: cycles } = await supabase.from("rst_cycles").select("*").order("starts_on", { ascending: false });
   const openCycle = cycles?.find((c) => !c.ends_on);
 
+  const { count: waitingSauda } = await supabase
+    .from("weighbridge_tickets")
+    .select("id", { count: "exact", head: true })
+    .eq("direction", "inbound")
+    .is("po_line_id", null)
+    .in("status", ["awaiting_qc", "qc_in_progress", "submitted"])
+    .gte("weighed_at", new Date(Date.now() - 30 * 86400_000).toISOString());
+
   const { count: exceptionCount } = await supabase
     .from("weighbridge_tickets")
     .select("id", { count: "exact", head: true })
@@ -65,6 +73,19 @@ export default async function WeighbridgePage({ searchParams }: { searchParams: 
         active={tab}
         tabs={[
           { key: "register", label: "Ticket register", href: "/weighbridge" },
+          ...(hasRole(profile, TICKET_CAPTURERS)
+            ? [
+                {
+                  key: "assign",
+                  label: (
+                    <span className="flex items-center gap-2">
+                      Assign sauda {!!waitingSauda && <Badge tone="amber">{waitingSauda}</Badge>}
+                    </span>
+                  ),
+                  href: "/weighbridge/assign",
+                },
+              ]
+            : []),
           {
             key: "exceptions",
             label: (

@@ -37,10 +37,10 @@ export function OrderForm({
       <input type="hidden" name="lines_json" value={JSON.stringify(payload)} />
       <div className="grid gap-4 sm:grid-cols-3">
         <div>
-          <label className="label" htmlFor="party_id">{kind === "purchase" ? "Supplier *" : "Customer *"}</label>
-          <select id="party_id" name="party_id" className="input" required defaultValue="">
-            <option value="" disabled>
-              Select
+          <label className="label" htmlFor="party_id">{kind === "purchase" ? "Supplier (party)" : "Customer *"}</label>
+          <select id="party_id" name="party_id" className="input" required={kind !== "purchase"} defaultValue="">
+            <option value="" disabled={kind !== "purchase"}>
+              {kind === "purchase" ? "Not known yet" : "Select"}
             </option>
             {parties.map((p) => (
               <option key={p.id} value={p.id}>

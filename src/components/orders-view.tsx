@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Plus, Search } from "lucide-react";
 import { hasRole, requireModule } from "@/lib/auth";
 import { ORDER_EDITORS } from "@/lib/roles";
-import { setOrderStatus } from "@/lib/order-actions";
+import { setOrderParty, setOrderStatus } from "@/lib/order-actions";
 import { Card, Empty, Field, Flash, Note, PageHeader, Progress, Stat, StatusBadge } from "@/components/ui";
 import { date, dateTime, wt, num } from "@/lib/format";
 
@@ -224,7 +224,7 @@ async function OrderDetail({ kind, id, canEdit }: { kind: Kind; id: string; canE
         actions={<span className="font-mono text-xs text-slate-500">{o.pid}</span>}
       >
         <dl className="grid gap-4 p-4 sm:grid-cols-4">
-          <Field label={c.partyLabel}>{(o.parties as { name: string } | null)?.name}</Field>
+          <Field label={c.partyLabel}>{(o.parties as { name: string } | null)?.name ?? (kind === "purchase" ? "Not known yet" : "—")}</Field>
           <Field label="Order date">{date(o.order_date)}</Field>
           <Field label={c.dueLabel}>{date(o[c.dueCol])}</Field>
           <Field label="Order value">
@@ -284,6 +284,8 @@ async function OrderDetail({ kind, id, canEdit }: { kind: Kind; id: string; canE
 
       <MovementTable tone="#3e6fc0" title={kind === "purchase" ? "Pending approval (receipts)" : "Pending approval (dispatches)"} rows={pending} />
       <MovementTable tone="#b5532f" title={kind === "purchase" ? "Posted receipts" : "Dispatch history"} rows={posted} />
+
+      {canEdit && kind === "purchase" && o.status === "open" && <PoPartyForm id={id} partyId={o.supplier_id} brokerId={o.broker_id} />}
 
       {canEdit && (
         <Card tone="#1f7f86" title="Order status">
@@ -361,6 +363,45 @@ function MovementTable({
           </table>
         </div>
       )}
+    </Card>
+  );
+}
+
+/** Party and broker of an open purchase order, both optional. */
+async function PoPartyForm({ id, partyId, brokerId }: { id: string; partyId: string | null; brokerId: string | null }) {
+  const { supabase } = await requireModule("purchase-orders");
+  const [{ data: parties }, { data: brokers }] = await Promise.all([
+    supabase.from("parties").select("id, name").in("kind", ["supplier", "both"]).eq("active", true).order("name"),
+    supabase.from("brokers").select("id, name").eq("active", true).order("name"),
+  ]);
+  return (
+    <Card tone="#c08a24" title="Party and broker">
+      <form action={setOrderParty} className="flex flex-wrap items-end gap-2 p-4">
+        <input type="hidden" name="id" value={id} />
+        <div>
+          <label className="label" htmlFor="po_party">Supplier (party)</label>
+          <select id="po_party" name="party_id" className="input" defaultValue={partyId ?? ""}>
+            <option value="">Not known yet</option>
+            {(parties ?? []).map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="label" htmlFor="po_broker">Broker</label>
+          <select id="po_broker" name="broker_id" className="input" defaultValue={brokerId ?? ""}>
+            <option value="">No broker (no brokerage)</option>
+            {(brokers ?? []).map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <button className="btn-secondary">Save</button>
+      </form>
     </Card>
   );
 }

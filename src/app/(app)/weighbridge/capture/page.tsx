@@ -13,54 +13,23 @@ export default async function CaptureTicketPage({ searchParams }: { searchParams
   if (!hasRole(profile, TICKET_CAPTURERS)) redirect("/weighbridge");
   const { error } = await searchParams;
 
+  // Open saudas come through weighbridge_open_saudas(): the operator cannot read the orders
+  // themselves (they carry rates), only what he needs to pick one.
   const [pos, sos, parties, brokers] = await Promise.all([
-    supabase
-      .from("purchase_orders")
-      .select("po_no, supplier_id, broker_id, parties(name), po_lines(id, variety_id, rate_per_qtl, varieties(name))")
-      .eq("status", "open")
-      .order("created_at", { ascending: false })
-      .limit(200),
-    supabase
-      .from("sales_orders")
-      .select("so_no, customer_id, broker_id, parties(name), so_lines(id, variety_id, varieties(name))")
-      .eq("status", "open")
-      .order("created_at", { ascending: false })
-      .limit(200),
+    supabase.rpc("weighbridge_open_saudas", { p_direction: "inbound" }),
+    supabase.rpc("weighbridge_open_saudas", { p_direction: "outbound" }),
     supabase.from("parties").select("id, name, kind").eq("active", true).order("name"),
     supabase.from("brokers").select("id, name").eq("active", true).order("name"),
   ]);
-
-  type PoRow = {
-    po_no: string;
-    supplier_id: string;
-    broker_id: string | null;
-    parties: { name: string } | null;
-    po_lines: { id: string; variety_id: string; rate_per_qtl: number | null; varieties: { name: string } | null }[];
-  };
-  type SoRow = {
-    so_no: string;
-    customer_id: string;
-    broker_id: string | null;
-    parties: { name: string } | null;
-    so_lines: { id: string; variety_id: string; varieties: { name: string } | null }[];
-  };
-
-  const purchaseSaudas: TicketSauda[] = ((pos.data ?? []) as unknown as PoRow[]).flatMap((p) =>
-    p.po_lines.map((l) => ({
-      line_id: l.id,
-      label: `${p.po_no} · ${p.parties?.name ?? ""} · ${l.varieties?.name ?? ""}${l.rate_per_qtl != null ? ` · ₹${l.rate_per_qtl}/q` : ""}`,
-      party_id: p.supplier_id,
-      broker_id: p.broker_id,
-    })),
-  );
-  const salesSaudas: TicketSauda[] = ((sos.data ?? []) as unknown as SoRow[]).flatMap((o) =>
-    o.so_lines.map((l) => ({
-      line_id: l.id,
-      label: `${o.so_no} · ${o.parties?.name ?? ""} · ${l.varieties?.name ?? ""}`,
-      party_id: o.customer_id,
-      broker_id: o.broker_id,
-    })),
-  );
+  type Sauda = { line_id: string; order_no: string; party_id: string | null; party: string | null; broker_id: string | null; broker: string | null; variety: string };
+  const toSauda = (r: Sauda): TicketSauda => ({
+    line_id: r.line_id,
+    label: `${r.order_no} · ${r.party ?? "party not known"} · ${r.variety}${r.broker ? ` · ${r.broker}` : ""}`,
+    party_id: r.party_id,
+    broker_id: r.broker_id,
+  });
+  const purchaseSaudas = ((pos.data ?? []) as Sauda[]).map(toSauda);
+  const salesSaudas = ((sos.data ?? []) as Sauda[]).map(toSauda);
   const all = (parties.data ?? []) as { id: string; name: string; kind: string }[];
   const suppliers = all.filter((p) => p.kind === "supplier" || p.kind === "both");
   const customers = all.filter((p) => p.kind === "customer" || p.kind === "both");

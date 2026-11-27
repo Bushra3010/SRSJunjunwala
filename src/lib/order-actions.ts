@@ -17,8 +17,9 @@ const Line = z.object({
 
 async function createOrder(kind: "purchase" | "sales", fd: FormData) {
   const base = kind === "purchase" ? "/purchase-orders" : "/sales-orders";
-  const partyId = str(fd, "party_id");
-  if (!partyId) back(`${base}/new`, { error: kind === "purchase" ? "Choose a supplier" : "Choose a customer" });
+  // A purchase order may have no party yet (and no broker); it can be filled in later on the order.
+  const partyId = str(fd, "party_id") || null;
+  if (!partyId && kind === "sales") back(`${base}/new`, { error: "Choose a customer" });
 
   let raw: unknown;
   try {
@@ -92,4 +93,21 @@ export async function setOrderStatus(fd: FormData) {
   if (error) back(`${base}?id=${id}`, { error });
   revalidatePath(base);
   back(`${base}?id=${id}`, { notice: `Order ${status === "open" ? "reopened" : status}` });
+}
+
+/** Fill in or change the party / broker of an open purchase order (e.g. once the party is known). */
+export async function setOrderParty(fd: FormData) {
+  const id = str(fd, "id");
+  const path = `/purchase-orders?id=${id}`;
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("purchase_orders")
+    .update({ supplier_id: optStr(fd, "party_id"), broker_id: optStr(fd, "broker_id") })
+    .eq("id", id)
+    .eq("status", "open")
+    .select("id");
+  if (error) back(path, { error });
+  if (!data?.length) back(path, { error: "Only an open purchase order can be changed, by commercial / management / admin" });
+  revalidatePath("/purchase-orders");
+  back(path, { notice: "Party and broker saved. Trucks already at QC keep what the weighbridge set; change those on the weighbridge or the slip." });
 }

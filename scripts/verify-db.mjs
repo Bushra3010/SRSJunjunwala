@@ -228,10 +228,12 @@ async function main() {
       await tx.query(`insert into public.qc_inbound_lines (qc_id, line_no, variety_id, moisture_pct, sacks_received)
                       values ($1, 1, $2, 13, 100)`, [qcId3, ids.IR64]);
     });
-    await expectError("a truck with no party still cannot be submitted", users.qc_unloading,
-      (tx) => tx.query("select public.submit_qc_inbound($1)", [qcId3]), /Supplier is required/);
+    // Party is optional since 27 Nov (it may not be known yet); the accountant fills it in on the slip.
+    await as(users.qc_unloading, (tx) => tx.query("select public.submit_qc_inbound($1)", [qcId3]));
+    check("a truck with no party can be submitted (party optional)",
+      (await one(db, "select status from public.qc_inbound where id = $1", [qcId3])).status === "submitted");
 
-    // The weighbridge can correct it afterwards, and an open QC draft follows.
+    // The weighbridge can set it afterwards, and the QC (not yet posted) follows.
     await as(users.weighbridge_operator, (tx) =>
       tx.query("select public.set_ticket_parties($1, $2, null, null)", [tn.id, party["Green Leaf Traders"]]));
     const fixed = await as(users.qc_unloading, (tx) => one(tx, "select supplier_id from public.qc_inbound where id = $1", [qcId3]));
@@ -1176,6 +1178,81 @@ async function main() {
     check("removing the extra role takes the access away", (await has(users.foreman, "weighbridge_operator")) === false);
     const listed = await as(users.admin, (tx) => one(tx, "select extra_roles, hidden_modules from public.admin_list_users() where id = $1", [users.foreman]));
     check("admin_list_users() returns extra roles and hidden modules", listed && "extra_roles" in listed && "hidden_modules" in listed);
+  }
+
+  console.log("\nWeighbridge operator: sauda by broker + variety; party and broker optional");
+  {
+    const v = (await one(db, "select id from public.varieties where code = 'HYB'")).id;
+    const loc2 = (await one(db, "select id from public.locations where code = 'SFDJ'")).id;
+    const bro = await one(db, "insert into public.brokers (name, commission_per_qtl) values ('Ramesh (test)', 8) returning id");
+    // A sauda with no party and no broker yet.
+    const po = await as(users.commercial, async (tx) => {
+      const p = await one(tx, "insert into public.purchase_orders (plant_id) values ($1) returning *", [PLANT]);
+      const l = await one(tx, "insert into public.po_lines (po_id, line_no, variety_id, ordered_kg, rate_per_qtl) values ($1, 1, $2, 30000, 2100) returning id", [p.id, v]);
+      return { ...p, line: l.id };
+    });
+    check("a purchase order can be made without a party or broker", po.supplier_id === null && po.broker_id === null);
+    const tk = await as(users.weighbridge_operator, (tx) =>
+      one(tx, `insert into public.weighbridge_tickets (plant_id, rst, vehicle_no, direction, gross_kg, tare_kg, weighed_at)
+               values ($1, 5501, 'UP 32 ZZ 5501', 'inbound', 20000, 8000, now() - interval '1 hour') returning *`, [PLANT]));
+    await as(users.weighbridge_operator, (tx) => tx.query("select public.set_ticket_parties($1, null, null, $2)", [tk.id, po.line]));
+    const t2 = await one(db, "select party_id, broker_id, po_line_id from public.weighbridge_tickets where id = $1", [tk.id]);
+    check("operator sets the sauda with no party and no broker", t2.po_line_id === po.line && t2.party_id === null && t2.broker_id === null);
+    await expectError("a QC operator cannot set the sauda", users.qc_unloading,
+      (tx) => tx.query("select public.set_ticket_parties($1, null, null, $2)", [tk.id, po.line]), /PERMISSION_DENIED/);
+
+    const qid = (await as(users.qc_unloading, (tx) => one(tx, "select public.start_qc_inbound($1) as id", [tk.id]))).id;
+    await as(users.qc_unloading, async (tx) => {
+      await tx.query("update public.qc_inbound set location_id = $2, bag_status = 'returned' where id = $1", [qid, loc2]);
+      await tx.query("insert into public.qc_inbound_lines (qc_id, line_no, variety_id, po_line_id, moisture_pct, sacks_received) values ($1, 1, $2, $3, 15, 240)", [qid, v, po.line]);
+      await tx.query("select public.submit_qc_inbound($1)", [qid]);
+    });
+    check("QC can be submitted while the party is not known", (await one(db, "select status from public.qc_inbound where id = $1", [qid])).status === "submitted");
+    await as(users.qc_head, (tx) => tx.query("select public.post_qc_inbound($1)", [qid]));
+    const slip = await one(db, "select * from public.purchase_slips where qc_id = $1", [qid]);
+    const brk = async () => one(db, "select * from public.purchase_slip_lines where slip_id = $1 and basis = 'brokerage'", [slip.id]);
+    check("no broker = no brokerage line on the slip", !!slip && slip.broker_id === null && !(await brk()) && Number(slip.rate_per_qtl) === 2100);
+    await expectError("a slip without a party cannot be finalised", users.accountant,
+      (tx) => tx.query("select public.finalize_purchase_slip($1)", [slip.id]), /party|khad/i);
+
+    const before = Number((await one(db, "select net_payable from public.purchase_slips where id = $1", [slip.id])).net_payable);
+    await as(users.accountant, (tx) => tx.query("select public.update_purchase_slip($1, $2::jsonb, null, null)", [slip.id, JSON.stringify({ broker_id: bro.id })]));
+    let b = await brk();
+    const mid = Number((await one(db, "select net_payable from public.purchase_slips where id = $1", [slip.id])).net_payable);
+    check("adding a broker in Edit slip adds brokerage at that broker's rate (8/q x 120 q = 960)", !!b && Number(b.rate) === 8 && Number(b.amount) === 960 && before - mid === 960,
+      JSON.stringify({ b, before, mid }));
+    await as(users.accountant, (tx) => tx.query("select public.update_purchase_slip($1, $2::jsonb, null, null)", [slip.id, JSON.stringify({ broker_id: "" })]));
+    b = await brk();
+    const after = Number((await one(db, "select net_payable from public.purchase_slips where id = $1", [slip.id])).net_payable);
+    check("removing the broker removes the brokerage and restores the payable", !b && after === before, JSON.stringify({ b, before, after }));
+
+    // Refusals.
+    await as(users.commercial, (tx) => tx.query("update public.purchase_orders set status = 'closed', status_reason = 'done' where id = $1", [po.id]));
+    const tk2 = await as(users.weighbridge_operator, (tx) =>
+      one(tx, `insert into public.weighbridge_tickets (plant_id, rst, vehicle_no, direction, gross_kg, weighed_at)
+               values ($1, 5502, 'UP 32 ZZ 5502', 'inbound', 20000, now()) returning *`, [PLANT]));
+    await expectError("a closed PO cannot be picked at the weighbridge", users.weighbridge_operator,
+      (tx) => tx.query("select public.set_ticket_parties($1, null, null, $2)", [tk2.id, po.line]), /not open/);
+    const ann = (await one(db, "select id from public.parties where name = 'Annapurna Trading Co'")).id;
+    const other = (await one(db, "select id from public.parties where name = 'Kaveri Agro'")).id;
+    const po2 = await as(users.commercial, async (tx) => {
+      const p = await one(tx, "insert into public.purchase_orders (plant_id, supplier_id, broker_id) values ($1, $2, $3) returning id", [PLANT, ann, bro.id]);
+      return (await one(tx, "insert into public.po_lines (po_id, line_no, variety_id, ordered_kg) values ($1, 1, $2, 10000) returning id", [p.id, v])).id;
+    });
+    await expectError("a PO of another party is refused", users.weighbridge_operator,
+      (tx) => tx.query("select public.set_ticket_parties($1, $2, null, $3)", [tk2.id, other, po2]), /another party/);
+    await as(users.weighbridge_operator, (tx) => tx.query("select public.set_ticket_parties($1, null, $2, $3)", [tk2.id, bro.id, po2]));
+    const t3 = await one(db, "select party_id, broker_id from public.weighbridge_tickets where id = $1", [tk2.id]);
+    check("picking a PO that has a party fills the party", t3.party_id === ann && t3.broker_id === bro.id);
+
+    // The weighbridge sees open saudas (no rates) without being able to read the orders themselves.
+    const saudas = await as(users.weighbridge_operator, (tx) => all(tx, "select * from public.weighbridge_open_saudas('inbound')"));
+    const mine = saudas.find((x) => x.line_id === po2);
+    check("weighbridge operator gets open saudas with party, broker and variety (no rates)",
+      !!mine && mine.party === "Annapurna Trading Co" && mine.broker === "Ramesh (test)" && mine.variety === "Hybrid Paddy" && !("rate_per_qtl" in mine)
+      && !saudas.some((x) => x.line_id === po.line), JSON.stringify(mine));
+    check("…but still cannot read the purchase orders table", (await as(users.weighbridge_operator, (tx) => all(tx, "select * from public.purchase_orders"))).length === 0);
+    check("operators outside the weighbridge get no saudas", (await as(users.foreman, (tx) => all(tx, "select * from public.weighbridge_open_saudas('inbound')"))).length === 0);
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);
