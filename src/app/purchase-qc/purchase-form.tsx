@@ -15,6 +15,7 @@ export type PurchaseInitial = {
   passed: string;
   rejected: string;
   claim_details: string;
+  claim_basis: "per_qtl" | "total";
   claim_amount: string;
   notes: string;
 };
@@ -74,6 +75,7 @@ export function PurchaseForm({
       <input type="hidden" name="id" value={id} />
       <input type="hidden" name="bag_status" value={f.bag_status} />
       <input type="hidden" name="po_line_id" value={f.po_line_id} />
+      <input type="hidden" name="claim_basis" value={f.claim_basis} />
 
       <Section n="01" title="Variety">
         <div className="rounded-2xl bg-white p-4 shadow-sm">
@@ -161,18 +163,59 @@ export function PurchaseForm({
 
       <Section n="04" title="Additional claim">
         <div className="space-y-3 rounded-2xl bg-white p-4 shadow-sm">
-          <textarea
-            name="claim_details"
-            rows={3}
-            className="input text-[15px]"
-            placeholder="Claim details, e.g. 20q × 30 paper & palledari"
-            value={f.claim_details}
-            onChange={(e) => set({ claim_details: e.target.value })}
-          />
+          <p className="text-[12px] font-bold tracking-wide text-[#475569] uppercase">Deduct as</p>
+          <div className="grid grid-cols-2 gap-1 rounded-xl bg-[#eef1f6] p-1" role="radiogroup" aria-label="Claim deducted as">
+            {(
+              [
+                ["per_qtl", "₹ per quintal"],
+                ["total", "₹ total amount"],
+              ] as const
+            ).map(([b, label]) => (
+              <button
+                key={b}
+                type="button"
+                role="radio"
+                aria-checked={f.claim_basis === b}
+                onClick={() => set({ claim_basis: b })}
+                className={`min-h-12 rounded-lg text-[15px] font-extrabold ${f.claim_basis === b ? "bg-[#13284b] text-white shadow" : "text-[#13284b]"}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           <label className="block text-[13px] font-bold">
-            Claim amount (₹)
-            <input name="claim_amount" type="number" inputMode="decimal" min="0" step="1" className={`${big} mt-1`} value={f.claim_amount} onChange={(e) => set({ claim_amount: e.target.value })} />
+            {f.claim_basis === "per_qtl" ? "Deduction per quintal (₹/q)" : "Total deduction (₹)"}
+            <input
+              name="claim_amount"
+              type="number"
+              inputMode="decimal"
+              min="0"
+              step={f.claim_basis === "per_qtl" ? "0.01" : "1"}
+              placeholder={f.claim_basis === "per_qtl" ? "e.g. 200" : "e.g. 5000"}
+              className={`${big} mt-1`}
+              value={f.claim_amount}
+              onChange={(e) => set({ claim_amount: e.target.value })}
+            />
           </label>
+          <label className="block text-[13px] font-bold">
+            Reason / remarks
+            <textarea
+              name="claim_details"
+              rows={2}
+              className="input mt-1 text-[15px]"
+              placeholder="e.g. Discolour, 20q × 30 paper & palledari"
+              value={f.claim_details}
+              onChange={(e) => set({ claim_details: e.target.value })}
+            />
+          </label>
+          {Number(f.claim_amount) > 0 && (
+            <p className="text-[13px] font-semibold text-[#a11a1a]">
+              {f.claim_basis === "per_qtl"
+                ? `₹${Number(f.claim_amount).toLocaleString("en-IN")} per quintal of net weight comes off the slip`
+                : `₹${Number(f.claim_amount).toLocaleString("en-IN")} comes off the slip`}
+              {f.claim_details.trim() ? ` · ${f.claim_details.trim()}` : ""}
+            </p>
+          )}
         </div>
       </Section>
 
@@ -210,7 +253,10 @@ export function PurchaseForm({
           {Number(f.claim_amount) > 0 && (
             <>
               <dt className="text-[#b9c6dc]">Claim</dt>
-              <dd className="text-right font-bold tabular-nums">₹{Number(f.claim_amount).toLocaleString("en-IN")}</dd>
+              <dd className="text-right font-bold tabular-nums">
+                ₹{Number(f.claim_amount).toLocaleString("en-IN")}
+                {f.claim_basis === "per_qtl" ? " / q" : ""}
+              </dd>
             </>
           )}
         </dl>

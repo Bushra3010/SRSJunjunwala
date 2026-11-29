@@ -1,4 +1,6 @@
+import Link from "next/link";
 import { Card, Flash, Note, PageHeader } from "@/components/ui";
+import { VarietyRates, type SlipParams } from "./variety-rates";
 import { hasRole, requireModule } from "@/lib/auth";
 import { ROLE_LABELS, type Role } from "@/lib/roles";
 import { BASIS_LABEL, bandsText, waPhone } from "@/lib/slips";
@@ -11,7 +13,7 @@ export const metadata = { title: "Slip parameters · Purchase slips" };
 // Roles that could sensibly fill in a later deduction such as Khad.
 const ENTRY_ROLES: Role[] = ["management", "weighbridge_operator", "qc_head", "qc_unloading", "commercial"];
 
-export default async function SlipSettingsPage({ searchParams }: { searchParams: Promise<{ error?: string; notice?: string }> }) {
+export default async function SlipSettingsPage({ searchParams }: { searchParams: Promise<{ error?: string; notice?: string; variety?: string }> }) {
   const sp = await searchParams;
   const { supabase, profile } = await requireModule("purchase-slips");
   const isAdmin = hasRole(profile, ["admin"]);
@@ -25,6 +27,56 @@ export default async function SlipSettingsPage({ searchParams }: { searchParams:
     supabase.from("brokers").select("id, name, phone, commission_per_qtl, active").order("name"),
   ]);
   const ro = !isAdmin;
+
+  // Rates per variety: "Default" applies to every variety without its own rates.
+  const [{ data: varieties }, { data: ownRows }] = await Promise.all([
+    supabase.from("varieties").select("id, name").eq("active", true).order("name"),
+    supabase.from("variety_slip_params").select("variety_id, params"),
+  ]);
+  const hasOwn = new Set((ownRows ?? []).filter((r) => Object.keys(r.params ?? {}).length).map((r) => r.variety_id));
+  const variety = (varieties ?? []).find((v) => v.id === sp.variety);
+  const varietyTabs = (
+    <nav aria-label="Rates for" className="mb-5 flex flex-wrap items-center gap-1.5">
+      <span className="mr-1 text-[13px] font-semibold text-muted">Rates for:</span>
+      {[{ id: "", name: "Default (all varieties)" }, ...(varieties ?? [])].map((v) => {
+        const active = (variety?.id ?? "") === v.id;
+        return (
+          <Link
+            key={v.id || "default"}
+            href={v.id ? `/purchase-slips/settings?variety=${v.id}` : "/purchase-slips/settings"}
+            aria-current={active ? "page" : undefined}
+            className={`rounded-md border px-3 py-1.5 text-[13px] font-semibold ${active ? "border-[#1f6b32] bg-[#1f6b32] text-white" : "border-line bg-white text-ink hover:border-[#c08a24]"}`}
+          >
+            {v.name}
+            {hasOwn.has(v.id) && <span className={`ml-1.5 inline-block size-1.5 rounded-full align-middle ${active ? "bg-white" : "bg-[#c08a24]"}`} title="Has its own rates" />}
+          </Link>
+        );
+      })}
+    </nav>
+  );
+  if (variety) {
+    const { data: defaults } = await supabase.rpc("slip_params_now");
+    const own = ((ownRows ?? []).find((r) => r.variety_id === variety.id)?.params ?? {}) as SlipParams;
+    return (
+      <>
+        <PageHeader
+          title="Slip parameters"
+          description="Rates used to build each purchase slip. Each variety can have its own; anything not set uses the default."
+          crumbs={[{ label: "Purchase slips", href: "/purchase-slips" }]}
+        />
+        <Flash error={sp.error} notice={sp.notice} />
+        {varietyTabs}
+        <VarietyRates
+          varietyId={variety.id}
+          varietyName={variety.name}
+          own={own}
+          defaults={(defaults ?? {}) as SlipParams}
+          types={(types ?? []) as Parameters<typeof VarietyRates>[0]["types"]}
+          readOnly={ro}
+        />
+      </>
+    );
+  }
   const khadSetting = (key: string, fallback: number) => {
     const row = (khadRows ?? []).find((r) => r.key === key);
     return row ? Number(row.value) : fallback;
@@ -40,6 +92,7 @@ export default async function SlipSettingsPage({ searchParams }: { searchParams:
         crumbs={[{ label: "Purchase slips", href: "/purchase-slips" }]}
       />
       <Flash error={sp.error} notice={sp.notice} />
+      {varietyTabs}
       {ro && (
         <div className="mb-4">
           <Note>Only the administrator can change these parameters.</Note>

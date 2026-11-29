@@ -26,6 +26,7 @@ const Entry = z.object({
   passed: z.coerce.number().int().min(0, "Passed bags cannot be negative"),
   rejected: z.coerce.number().int().min(0, "Rejected bags cannot be negative"),
   claim_amount: z.coerce.number().min(0, "Claim amount cannot be negative"),
+  claim_basis: z.enum(["per_qtl", "total"]).default("total"),
 });
 
 export async function savePurchaseQc(fd: FormData) {
@@ -40,10 +41,12 @@ export async function savePurchaseQc(fd: FormData) {
     passed: str(fd, "passed") || 0,
     rejected: str(fd, "rejected") || 0,
     claim_amount: str(fd, "claim_amount") || 0,
+    claim_basis: str(fd, "claim_basis") || undefined,
   });
   if (!parsed.success) back(path, { error: parsed.error.issues[0]?.message ?? "Check the entry" });
   const e = parsed.data;
   if (e.passed + e.rejected <= 0) back(path, { error: "Enter the number of bags (passed and rejected)" });
+  if (e.claim_amount > 0 && !optStr(fd, "claim_details")) back(path, { error: "Give the reason for the claim (e.g. discolour)" });
   if (intent === "submit" && !optStr(fd, "location_id")) back(path, { error: "Choose the unloading location" });
 
   const supabase = await createClient();
@@ -54,7 +57,10 @@ export async function savePurchaseQc(fd: FormData) {
       location_id: optStr(fd, "location_id"),
       bag_status: e.bag_status,
       claim_details: optStr(fd, "claim_details"),
-      claim_amount: e.claim_amount,
+      // Per quintal: the rate is kept and the slip charges it on the net weight. Total: the amount.
+      claim_basis: e.claim_basis,
+      claim_rate: e.claim_basis === "per_qtl" ? e.claim_amount : null,
+      claim_amount: e.claim_basis === "total" ? e.claim_amount : 0,
       notes: optStr(fd, "notes"),
     })
     .eq("id", id);

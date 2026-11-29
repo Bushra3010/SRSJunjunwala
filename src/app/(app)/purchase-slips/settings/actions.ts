@@ -144,3 +144,66 @@ export async function saveBroker(fd: FormData) {
   revalidatePath(PATH);
   back(`${PATH}#brokers`, { notice: "Broker saved" });
 }
+
+/**
+ * Rates for one variety. Only filled-in boxes are stored; an empty box means "use the default".
+ * New slips of that variety use these; existing slips keep theirs.
+ */
+export async function saveVarietyRates(fd: FormData) {
+  const variety = str(fd, "variety_id");
+  const here = `${PATH}?variety=${variety}`;
+  const n = (key: string, label: string) => {
+    const v = optNum(fd, key);
+    if (Number.isNaN(v) || (v !== null && v < 0)) back(here, { error: `${label}: enter a number (0 or more), or leave it empty for the default` });
+    return v;
+  };
+  const params: Record<string, unknown> = {};
+  const pass = n("moisture_pass_pct", "Moisture pass up to");
+  if (pass !== null) params.moisture_pass_pct = pass;
+  const prog = str(fd, "moisture_progressive");
+  if (prog === "1" || prog === "0") params.moisture_progressive = Number(prog);
+  const kf = n("khad_free_pct", "Khad free up to");
+  if (kf !== null) params.khad_free_pct = kf;
+  const kp = n("khad_per_point", "Khad per point");
+  if (kp !== null) params.khad_per_point = kp;
+
+  if (fd.get("own_bands") === "on") {
+    const slabs: { upto: number | null; per_point: number }[] = [];
+    for (let i = 0; i < 6; i++) {
+      const per = n(`band_per_${i}`, `Band ${i + 1} per point`);
+      if (per === null) continue;
+      const upto = n(`band_upto_${i}`, `Band ${i + 1} up to`);
+      slabs.push({ upto, per_point: per });
+    }
+    if (!slabs.length) back(here, { error: "Own moisture bands: enter at least one band, or untick 'Own bands'" });
+    if (slabs.filter((s) => s.upto === null).length > 1) back(here, { error: "Only one band can be open-ended (empty 'up to')" });
+    params.moisture_slabs = slabs.sort((a, b) => (a.upto ?? Infinity) - (b.upto ?? Infinity));
+  }
+
+  const types: Record<string, { value?: number; alt_value?: number }> = {};
+  for (const key of fd.keys()) {
+    const m = /^type_(.+)_(value|alt)$/.exec(key);
+    if (!m) continue;
+    const v = n(key, `${m[1]} rate`);
+    if (v === null) continue;
+    types[m[1]] = { ...types[m[1]], [m[2] === "alt" ? "alt_value" : "value"]: v };
+  }
+  if (Object.keys(types).length) params.types = types;
+
+  const supabase = await createClient();
+  const { error } = Object.keys(params).length
+    ? await supabase.from("variety_slip_params").upsert({ variety_id: variety, params }, { onConflict: "variety_id" })
+    : await supabase.from("variety_slip_params").delete().eq("variety_id", variety);
+  if (error) back(here, { error });
+  revalidatePath(PATH);
+  back(here, { notice: Object.keys(params).length ? "Rates for this variety saved. New slips of this variety use them." : "This variety now uses the default rates." });
+}
+
+export async function resetVarietyRates(fd: FormData) {
+  const variety = str(fd, "variety_id");
+  const supabase = await createClient();
+  const { error } = await supabase.from("variety_slip_params").delete().eq("variety_id", variety);
+  if (error) back(`${PATH}?variety=${variety}`, { error });
+  revalidatePath(PATH);
+  back(`${PATH}?variety=${variety}`, { notice: "This variety now uses the default rates." });
+}
