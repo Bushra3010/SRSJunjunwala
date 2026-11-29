@@ -18,6 +18,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  HardHat,
   ReceiptText,
   PanelLeftClose,
   PanelLeftOpen,
@@ -83,6 +84,17 @@ const SECTIONS: { title: string; items: Item[] }[] = [
         children: [
           { key: "purchase-slips", href: "/purchase-slips", label: "All slips" },
           { key: "admin", href: "/purchase-slips/settings", label: "Slip parameters" },
+        ],
+      },
+      {
+        key: "labour",
+        href: "/labour",
+        label: "Labour (daily wages)",
+        icon: HardHat,
+        children: [
+          { key: "labour", href: "/labour", label: "Daily register" },
+          { key: "labour", href: "/labour/gangs", label: "Gangs & payments" },
+          { key: "labour", href: "/labour/rates", label: "Rate card" },
         ],
       },
     ],

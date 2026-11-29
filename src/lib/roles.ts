@@ -14,6 +14,7 @@ export const ROLES = [
   "drying_operator",
   "milling_operator",
   "accountant",
+  "labour_supervisor",
 ] as const;
 
 export type Role = (typeof ROLES)[number];
@@ -34,6 +35,7 @@ export const ROLE_LABELS: Record<Role, string> = {
   drying_operator: "Drying operator",
   milling_operator: "Milling operator",
   accountant: "Accountant",
+  labour_supervisor: "Labour supervisor (daily wages)",
 };
 
 export type NavKey =
@@ -48,6 +50,7 @@ export type NavKey =
   | "reports"
   | "accounts"
   | "purchase-slips"
+  | "labour"
   | "admin";
 
 /** Which roles may open each module (PRD §9). Enforced again by RLS in the database. */
@@ -64,6 +67,7 @@ export const NAV_ACCESS: Record<NavKey, Role[]> = {
   accounts: ["admin", "management", "accountant", "commercial"],
   // Weighbridge operator and management can open slips to fill in Khad (set per deduction in Slip parameters).
   "purchase-slips": ["admin", "management", "accountant", "commercial", "qc_head", "weighbridge_operator"],
+  labour: ["admin", "management", "labour_supervisor", "accountant"],
   admin: ["admin", "management"],
 };
 
@@ -109,6 +113,10 @@ export const QC_REVIEWERS: Role[] = ["admin", "qc_head"];
 export const ACCOUNT_EDITORS: Role[] = ["admin", "accountant"];
 /** Who may send slips to brokers on WhatsApp. Mirrors log_slip_send() in the database. */
 export const SLIP_SENDERS: Role[] = ["admin", "accountant", "management"];
+/** Labour (daily wages). Mirror can_edit_labour / can_approve_labour / can_pay_labour in the database. */
+export const LABOUR_EDITORS: Role[] = ["admin", "management", "labour_supervisor"];
+export const LABOUR_APPROVERS: Role[] = ["admin", "management"];
+export const LABOUR_PAYERS: Role[] = ["admin", "management", "accountant"];
 export const ORDER_EDITORS: Role[] = ["admin", "management", "commercial"];
 export const TICKET_CAPTURERS: Role[] = ["admin", "management", "weighbridge_operator"];
 export const TICKET_RESOLVERS: Role[] = ["admin", "management", "qc_head"];

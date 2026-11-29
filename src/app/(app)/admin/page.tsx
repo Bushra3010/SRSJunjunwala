@@ -64,6 +64,7 @@ const MODULE_LABELS: Record<NavKey, string> = {
   reports: "Reports",
   accounts: "Accounts",
   "purchase-slips": "Purchase slips",
+  labour: "Labour (daily wages)",
   admin: "Admin",
 };
 

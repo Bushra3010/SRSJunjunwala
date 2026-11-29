@@ -1255,6 +1255,158 @@ async function main() {
     check("operators outside the weighbridge get no saudas", (await as(users.foreman, (tx) => all(tx, "select * from public.weighbridge_open_saudas('inbound')"))).length === 0);
   }
 
+  console.log("\nClaim per quintal or total; slip parameters per variety");
+  {
+    const hyb = (await one(db, "select id from public.varieties where code = 'HYB'")).id;
+    const loc2 = (await one(db, "select id from public.locations where code = 'SFDJ'")).id;
+    const ann = (await one(db, "select id from public.parties where name = 'Annapurna Trading Co'")).id;
+    // Hybrid gets its own rules: moisture passes up to 14%, cash discount 3% (3.5% early), dhalta 1.5 / 1.2.
+    await expectError("only the admin can set variety rates", users.accountant, async (tx) => {
+      const r = await tx.query("insert into public.variety_slip_params (variety_id, params) values ($1, '{}')", [hyb]);
+      if (!r.affectedRows) throw new Error("row-level: none");
+    }, /row-level/);
+    await as(users.admin, (tx) => tx.query("insert into public.variety_slip_params (variety_id, params) values ($1, $2::jsonb)", [hyb,
+      JSON.stringify({ moisture_pass_pct: 14, types: { cash_discount: { value: 3, alt_value: 3.5 }, dhalta: { value: 1.5, alt_value: 1.2 } } })]));
+    const merged = await one(db, "select public.slip_params_for($1) as p", [hyb]).then((r) => r.p);
+    const plain = await one(db, "select public.slip_params_for(null) as p").then((r) => r.p);
+    check("variety rates sit on top of the default; untouched rates stay default",
+      Number(merged.moisture_pass_pct) === 14 && Number(merged.types.cash_discount.value) === 3 && Number(merged.types.tds.value) === Number(plain.types.tds.value)
+      && Number(plain.moisture_pass_pct) === 16 && Number(plain.types.cash_discount.value) === 2, JSON.stringify(merged.types.cash_discount));
+
+    const truck = async (rst, variety, claim) => {
+      const po = await as(users.commercial, async (tx) => {
+        const p = await one(tx, "insert into public.purchase_orders (plant_id, supplier_id) values ($1, $2) returning id", [PLANT, ann]);
+        return (await one(tx, "insert into public.po_lines (po_id, line_no, variety_id, ordered_kg, rate_per_qtl) values ($1, 1, $2, 50000, 2000) returning id", [p.id, variety])).id;
+      });
+      const tk = await as(users.weighbridge_operator, (tx) =>
+        one(tx, `insert into public.weighbridge_tickets (plant_id, rst, vehicle_no, direction, gross_kg, tare_kg, weighed_at)
+                 values ($1, $2, $3, 'inbound', 20000, 8000, now() - interval '1 hour') returning *`, [PLANT, rst, `UP 32 CL ${rst}`]));
+      await as(users.weighbridge_operator, (tx) => tx.query("select public.set_ticket_parties($1, null, null, $2)", [tk.id, po]));
+      const qid = (await as(users.qc_unloading, (tx) => one(tx, "select public.start_qc_inbound($1) as id", [tk.id]))).id;
+      await as(users.qc_unloading, async (tx) => {
+        await tx.query("update public.qc_inbound set location_id = $2, bag_status = 'received', claim_basis = $3, claim_rate = $4, claim_amount = $5, claim_details = $6 where id = $1",
+          [qid, loc2, claim.basis, claim.rate ?? null, claim.amount ?? 0, claim.reason]);
+        await tx.query("insert into public.qc_inbound_lines (qc_id, line_no, variety_id, po_line_id, moisture_pct, sacks_received) values ($1, 1, $2, $3, 16.2, 240)", [qid, variety, po]);
+        await tx.query("select public.submit_qc_inbound($1)", [qid]);
+      });
+      await as(users.qc_head, (tx) => tx.query("select public.post_qc_inbound($1)", [qid]));
+      const sl = await one(db, "select * from public.purchase_slips where qc_id = $1", [qid]);
+      const ls = Object.fromEntries((await all(db, "select * from public.purchase_slip_lines where slip_id = $1", [sl.id])).map((l) => [l.code, l]));
+      return { sl, ls };
+    };
+    // 120 q x Rs 2000 = Rs 2,40,000.
+    const a = await truck(6601, hyb, { basis: "per_qtl", rate: 200, reason: "Discolour" });
+    check("Hybrid slip uses Hybrid rates: moisture 16.2% over 14% = 2.2%, cash discount 3%, dhalta 1.5%",
+      Number(a.ls.moisture.rate) === 2.2 && Number(a.ls.cash_discount.rate) === 3 && Number(a.ls.dhalta.rate) === 1.5 && Number(a.ls.cash_discount.amount) === 7200,
+      JSON.stringify([a.ls.moisture?.rate, a.ls.cash_discount?.rate, a.ls.dhalta?.rate]));
+    check("claim per quintal: Rs 200/q x 120 q = Rs 24,000 with the reason",
+      a.ls.claim.basis === "per_qtl" && Number(a.ls.claim.rate) === 200 && Number(a.ls.claim.amount) === 24000 && a.ls.claim.note === "Discolour",
+      JSON.stringify(a.ls.claim));
+    const ir = (await one(db, "select id from public.varieties where code = 'IR64'")).id;
+    const b = await truck(6602, ir, { basis: "total", amount: 5000, reason: "Discolour" });
+    check("another variety keeps the default rates (moisture 0.2%, cash discount 2%)", Number(b.ls.moisture.rate) === 0.2 && Number(b.ls.cash_discount.rate) === 2);
+    check("claim total: Rs 5,000 with the reason", b.ls.claim.basis === "manual" && Number(b.ls.claim.amount) === 5000 && b.ls.claim.note === "Discolour");
+    check("the slip remembers which variety's rates it used", a.sl.params.variety_id === hyb && !b.sl.params.variety_id);
+    await as(users.admin, (tx) => tx.query("update public.variety_slip_params set params = '{}' where variety_id = $1", [hyb]));
+    const again = await one(db, "select rate from public.purchase_slip_lines where slip_id = $1 and code = 'cash_discount'", [a.sl.id]);
+    check("changing variety rates later does not change an existing slip", Number(again.rate) === 3);
+  }
+
+  console.log("\nLabour (daily wages): rate card, automatic unloading / loading, extra work, approval, payment");
+  {
+    const sup = randomUUID();
+    users.labour_supervisor = sup;
+    await db.query("insert into auth.users (id, email) values ($1, 'labour@test.local')", [sup]);
+    await db.query("update public.profiles set role = 'labour_supervisor', plant_id = $2 where id = $1", [sup, PLANT]);
+    const wt = Object.fromEntries((await all(db, "select id, name from public.labour_work_types")).map((r) => [r.name, r.id]));
+    check("the rate card has all 26 kinds of work from the client's list", Object.keys(wt).length === 26);
+    const rate = async (name) => Number((await one(db, "select public.labour_rate_on($1, current_date) as r", [wt[name]])).r);
+    check("rates: loading 50/40 kg Rs 3, 10 kg master bag Rs 16, Dhala Distance Bori Rs 4.35",
+      (await rate("Loading – 50KG/40kg")) === 3 && (await rate("Packing + Loading – 10KG Master Bag")) === 16 && (await rate("Dhala Distance – Bori")) === 4.35);
+    check("operators outside labour see nothing", (await as(users.foreman, (tx) => all(tx, "select * from public.labour_work_types"))).length === 0);
+
+    // A purchase truck with 20 rejected bags.
+    const hyb = (await one(db, "select id from public.varieties where code = 'HYB'")).id;
+    const loc2 = (await one(db, "select id from public.locations where code = 'SFDJ'")).id;
+    const tk = await as(users.weighbridge_operator, (tx) =>
+      one(tx, `insert into public.weighbridge_tickets (plant_id, rst, vehicle_no, direction, gross_kg, tare_kg, weighed_at)
+               values ($1, 7701, 'UP 32 LB 7701', 'inbound', 20000, 8000, now() - interval '2 hours') returning *`, [PLANT]));
+    const qid = (await as(users.qc_unloading, (tx) => one(tx, "select public.start_qc_inbound($1) as id", [tk.id]))).id;
+    await as(users.qc_unloading, async (tx) => {
+      await tx.query("update public.qc_inbound set location_id = $2, bag_status = 'received' where id = $1", [qid, loc2]);
+      await tx.query("insert into public.qc_inbound_lines (qc_id, line_no, variety_id, moisture_pct, sacks_received, rejected_bags) values ($1, 1, $2, 15, 300, 20)", [qid, hyb]);
+      await tx.query("select public.submit_qc_inbound($1)", [qid]);
+    });
+    await as(users.qc_head, (tx) => tx.query("select public.post_qc_inbound($1)", [qid]));
+
+    const pulled = Number((await as(sup, (tx) => one(tx, "select public.labour_pull(((now() at time zone 'Asia/Kolkata')::date) - 400, (now() at time zone 'Asia/Kolkata')::date) as n"))).n);
+    const again = Number((await as(sup, (tx) => one(tx, "select public.labour_pull(((now() at time zone 'Asia/Kolkata')::date) - 400, (now() at time zone 'Asia/Kolkata')::date) as n"))).n);
+    check("pulling from QC makes entries, and pulling again adds nothing", pulled > 0 && again === 0, `${pulled}/${again}`);
+    const un = await one(db, "select * from public.labour_entries where source = 'unloading' and source_ref = $1", [qid]);
+    const rj = await one(db, "select * from public.labour_entries where source = 'unloading_reject' and source_ref = $1", [qid]);
+    check("unloading: 280 accepted bags x Rs 6.25 = Rs 1,750; 20 rejected bags x Rs 6 = Rs 120 (rejected bags are paid)",
+      Number(un.bags) === 280 && Number(un.amount) === 1750 && Number(rj.bags) === 20 && Number(rj.amount) === 120 && un.status === "pending" && un.gang_id === null,
+      JSON.stringify([un?.bags, un?.amount, rj?.bags, rj?.amount]));
+    const ld = await all(db, `select e.* from public.labour_entries e join public.labour_work_types w on w.id = e.work_type_id
+                              where e.source = 'loading' and w.name = 'Loading – 50KG/40kg'`);
+    check("loading: dispatched 50 kg bags pick the Rs 3 loading rate by themselves", ld.length >= 2 && ld.every((e) => Number(e.rate) === 3) && ld.some((e) => Number(e.bags) === 25 && Number(e.amount) === 75));
+
+    // Gang and confirmation.
+    const gang = (await as(sup, (tx) => one(tx, "insert into public.labour_gangs (name, head_name) values ('Raju gang', 'Raju') returning id"))).id;
+    await expectError("an entry needs its gang before it is confirmed", sup, (tx) => tx.query("select public.labour_confirm($1::uuid[])", [[un.id]]), /gang/);
+    await as(sup, (tx) => tx.query("select public.labour_save_entry($1, $2::jsonb)", [un.id, JSON.stringify({ gang_id: gang })]));
+    await as(sup, (tx) => tx.query("select public.labour_save_entry($1, $2::jsonb)", [rj.id, JSON.stringify({ gang_id: gang })]));
+    // Extra work, not recorded anywhere else.
+    const xw = (await as(sup, (tx) => one(tx, "select public.labour_save_entry(null, $1::jsonb) as id",
+      [JSON.stringify({ work_date: un.work_date, work_type_id: wt["Stack to Stack – 50KG/40kg"], gang_id: gang, bags: 100, from_place: "Godown 1", to_place: "Godown 2", remarks: "Transfer" })]))).id;
+    let x = await one(db, "select * from public.labour_entries where id = $1", [xw]);
+    check("extra work: Stack to Stack 100 bags x Rs 3 = Rs 300", x.source === "manual" && Number(x.amount) === 300 && x.from_place === "Godown 1");
+    await expectError("a QC operator cannot enter labour work", users.qc_unloading,
+      (tx) => tx.query("select public.labour_save_entry(null, $1::jsonb)", [JSON.stringify({ work_date: un.work_date, work_type_id: wt["Dala"], bags: 1 })]), /PERMISSION_DENIED/);
+
+    // A rate change from a date moves work not yet approved.
+    await expectError("the labour supervisor cannot change rates", sup,
+      (tx) => tx.query("select public.labour_set_rate($1, 3.5, current_date)", [wt["Stack to Stack – 50KG/40kg"]]), /PERMISSION_DENIED/);
+    await as(users.management, (tx) => tx.query("select public.labour_set_rate($1, 3.5, $2::date)", [wt["Stack to Stack – 50KG/40kg"], un.work_date]));
+    x = await one(db, "select * from public.labour_entries where id = $1", [xw]);
+    check("a new rate from a date reprices unapproved work from that date (100 x 3.50 = 350)", Number(x.amount) === 350);
+
+    const n = Number((await as(sup, (tx) => one(tx, "select public.labour_confirm($1::uuid[]) as n", [[un.id, rj.id, xw]]))).n);
+    check("supervisor confirms the day's work", n === 3);
+    await expectError("the labour supervisor cannot approve the day", sup, (tx) => tx.query("select public.labour_approve_day($1::date)", [un.work_date]), /PERMISSION_DENIED/);
+    await as(users.management, (tx) => tx.query("select public.labour_approve_day($1::date)", [un.work_date]));
+    await expectError("approved work is locked", sup, (tx) => tx.query("select public.labour_save_entry($1, '{\"bags\": 1}'::jsonb)", [un.id]), /approved/);
+    await as(users.management, (tx) => tx.query("select public.labour_set_rate($1, 9, $2::date)", [wt["Stack to Stack – 50KG/40kg"], un.work_date]));
+    x = await one(db, "select * from public.labour_entries where id = $1", [xw]);
+    check("a later rate change never changes approved work", Number(x.amount) === 350);
+
+    // Payment and what the gang is owed: 1750 + 120 + 350 = 2220.
+    await as(users.accountant, (tx) => tx.query("select public.labour_record_payment($1, 2000, current_date, 'Cash')", [gang]));
+    const bal = await as(users.accountant, (tx) => one(tx, "select * from public.labour_gang_balances() where gang_id = $1", [gang]));
+    check("gang balance: earned 2,220, paid 2,000, owed 220", Number(bal.earned) === 2220 && Number(bal.paid) === 2000 && Number(bal.balance) === 220, JSON.stringify(bal));
+    await expectError("labour entries cannot be changed directly", null, async (tx) => {
+      await tx.query("reset role");
+      await tx.query("update public.labour_entries set rate = 0 where id = $1", [xw]);
+    }, /labour actions/);
+
+    // A reversed QC takes its open entries with it.
+    const tk2 = await as(users.weighbridge_operator, (tx) =>
+      one(tx, `insert into public.weighbridge_tickets (plant_id, rst, vehicle_no, direction, gross_kg, tare_kg, weighed_at)
+               values ($1, 7702, 'UP 32 LB 7702', 'inbound', 20000, 8000, now() - interval '1 hours') returning *`, [PLANT]));
+    const q2 = (await as(users.qc_unloading, (tx) => one(tx, "select public.start_qc_inbound($1) as id", [tk2.id]))).id;
+    await as(users.qc_unloading, async (tx) => {
+      await tx.query("update public.qc_inbound set location_id = $2, bag_status = 'received' where id = $1", [q2, loc2]);
+      await tx.query("insert into public.qc_inbound_lines (qc_id, line_no, variety_id, moisture_pct, sacks_received) values ($1, 1, $2, 15, 100)", [q2, hyb]);
+      await tx.query("select public.submit_qc_inbound($1)", [q2]);
+    });
+    await as(users.qc_head, (tx) => tx.query("select public.post_qc_inbound($1)", [q2]));
+    await as(sup, (tx) => tx.query("select public.labour_pull(((now() at time zone 'Asia/Kolkata')::date) - 1, (now() at time zone 'Asia/Kolkata')::date)"));
+    await as(users.qc_head, (tx) => tx.query("select public.reverse_qc_inbound($1, 'wrong truck')", [q2]));
+    await as(sup, (tx) => tx.query("select public.labour_pull(((now() at time zone 'Asia/Kolkata')::date) - 1, (now() at time zone 'Asia/Kolkata')::date)"));
+    const gone = await one(db, "select status from public.labour_entries where source = 'unloading' and source_ref = $1", [q2]);
+    check("a reversed QC cancels its open labour entry", gone.status === "cancelled", gone.status);
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 }
