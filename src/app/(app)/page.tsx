@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { AlertTriangle, ClipboardCheck, FlaskConical, Plus, Scale, Timer, Truck, TruckIcon } from "lucide-react";
-import { requireModule } from "@/lib/auth";
+import { hasRole, requireModule } from "@/lib/auth";
+import { UnloadingPanel } from "@/components/unloading-panel";
 import { canOpen, type Role } from "@/lib/roles";
 import { Card, Empty, Flash, IconDot, KpiCard, Note, PageHeader, RangeChip, StatusBadge, Tabs, WelcomeBanner } from "@/components/ui";
 import { Gauge, StackedBar } from "@/components/panel-charts";
@@ -8,7 +9,7 @@ import { dateTime, minutesSince, num, startOfTodayIST, wt } from "@/lib/format";
 import type { Ticket } from "@/lib/types";
 import { C } from "@/lib/palette";
 
-type SP = { view?: string; denied?: string };
+type SP = { view?: string; denied?: string; uv?: string };
 
 // Logo-matched palette (validated: all checks pass on white).
 const STAGE = {
@@ -38,6 +39,14 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
         <WelcomeBanner initials={initials} title={`Welcome back, ${firstName}`}>
           Your modules are in the menu.
         </WelcomeBanner>
+
+      {hasRole(profile, ["admin", "management", "qc_head", "weighbridge_operator", "commercial", "qc_unloading"]) && (
+        <UnloadingPanel
+          supabase={supabase}
+          view={sp.uv === "total" ? "total" : "today"}
+          hrefFor={(v) => `/?${new URLSearchParams({ ...(sp.view ? { view: sp.view } : {}), uv: v }).toString()}`}
+        />
+      )}
         {canOpen(profile, "processing") ? (
           <Link href="/production" className="btn-primary">
             Open the production floor

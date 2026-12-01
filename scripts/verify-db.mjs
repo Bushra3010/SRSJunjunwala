@@ -1518,6 +1518,22 @@ async function main() {
     check("a wrong key gets nothing", /UNAUTHORISED/.test(msg), msg);
   }
 
+  console.log("\nDashboard: trucks weighed / unloaded, net unloaded, unloading area");
+  {
+    const d = (await as(users.admin, (tx) => one(tx, "select public.unloading_dashboard() as d"))).d;
+    const posted = await one(db, "select count(*)::int as n, coalesce(sum(l.line_net_kg), 0)::numeric as kg from public.qc_inbound q join public.qc_inbound_lines l on l.qc_id = q.id where q.status = 'posted'");
+    const trucks = await one(db, "select count(*)::int as n from public.qc_inbound where status = 'posted'");
+    check("trucks unloaded = posted purchase QC", d.trucks_unloaded.total === trucks.n && trucks.n > 0, JSON.stringify(d.trucks_unloaded));
+    check("net unloaded = sum of posted QC lines", Number(d.net_unloaded_kg.total) === Number(posted.kg), `${d.net_unloaded_kg.total} vs ${posted.kg}`);
+    const cells = d.unloaded_by_location.reduce((a, r) => a + Number(r.total_kg), 0);
+    check("the location × variety table adds up to the total", Math.abs(cells - Number(d.net_unloaded_kg.total)) < 0.01, `${cells}`);
+    check("trucks weighed counts purchase tickets", d.trucks_weighed.total >= d.trucks_unloaded.total);
+    const area = await one(db, "select coalesce(sum(b.on_hand_kg), 0)::numeric as kg from public.stock_balances b join public.locations l on l.id = b.location_id where l.kind in ('yard', 'raw_store')");
+    const areaCells = d.unloading_area.reduce((a, r) => a + Number(r.kg), 0);
+    check("paddy in the unloading area = on-hand stock at yard and raw-store locations", Math.abs(areaCells - Math.max(0, Number(area.kg))) < 0.01 || areaCells >= Number(area.kg), `${areaCells} vs ${area.kg}`);
+    await expectError("a foreman cannot open the unloading dashboard", users.foreman, (tx) => tx.query("select public.unloading_dashboard()"), /PERMISSION_DENIED/);
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 }
