@@ -171,6 +171,14 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
         />
       </div>
 
+      {hasRole(profile, ["admin", "management", "qc_head", "weighbridge_operator", "commercial", "qc_unloading"]) && (
+        <UnloadingPanel
+          supabase={supabase}
+          view={sp.uv === "total" ? "total" : "today"}
+          hrefFor={(v) => `/?${new URLSearchParams({ ...(sp.view ? { view: sp.view } : {}), uv: v }).toString()}`}
+        />
+      )}
+
       <div className="mb-6 grid gap-5 lg:grid-cols-2 xl:grid-cols-3">
         <Card vivid tone="#1f6b32" title="Trucks by stage" actions={<RangeChip>Now</RangeChip>}>
           <div className="p-5">
