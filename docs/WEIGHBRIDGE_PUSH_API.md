@@ -165,7 +165,7 @@ curl "https://srs-factory-erp.vercel.app/api/weighbridge/v1/tickets?pending=true
 
 Newest first. One ticket: `GET /api/weighbridge/v1/tickets/{id}` → `{ "ok": true, "ticket": { … } }`.
 
-The API returns weighbridge data only. Party, price and QC details are never included.
+These ticket replies carry weighbridge data only. For the purchase QC result to print on your slip, use section 5. Prices are never sent.
 
 ## 4. Live weight (optional) — `POST /api/weighbridge/v1/live`
 
@@ -188,6 +188,54 @@ curl -X POST https://srs-factory-erp.vercel.app/api/weighbridge/v1/live \
 
 Send it every 1–2 seconds while a truck is on the scale, or only when the reading changes. Only the latest reading is kept. The screen marks it "no new reading" after 15 seconds of silence.
 
+## 5. Receiving details for the slip — `GET /api/weighbridge/v1/tickets/{id}/receiving`
+
+For a **purchase (inbound)** truck, the result of the ERP's unloading QC, to print on the weighbridge slip as the supplier's receiving note. `{id}` is your `ticket_ref`, the PID or the ERP id. Call it when you print the second-weight slip.
+
+```bash
+curl https://srs-factory-erp.vercel.app/api/weighbridge/v1/tickets/K1-000139/receiving \
+  -H "Authorization: Bearer $KEY"
+```
+
+`200`:
+
+```json
+{
+  "ok": true,
+  "ticket": { "pid": "PID-000123", "rst": 139, "ticket_ref": "K1-000139", "vehicle_no": "UP 32 AB 4401" },
+  "receiving": {
+    "qc_status": "submitted",
+    "final": true,
+    "qc_no": "PID-000130",
+    "qc_at": "2026-12-01T09:12:00+00:00",
+    "party": "Ram Kisan",
+    "broker": "Ramesh Dalal",
+    "variety": "1121 Basmati",
+    "moisture_pct": 17.5,
+    "bag_status": "returned",
+    "bags_total": 400,
+    "bags_accepted": 390,
+    "bags_rejected": 6,
+    "bags_returned": 4,
+    "claim": { "basis": "per_qtl", "rate_per_qtl": 25, "amount": null, "reason": "Discolour" },
+    "remarks": null,
+    "lines": [ { "variety": "1121 Basmati", "moisture_pct": 17.5, "bags_total": 400, "bags_accepted": 390, "bags_rejected": 6, "bags_returned": 4 } ]
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `qc_status` | `not_started` (no QC yet — nothing else is sent), `draft` (QC man still entering), `submitted`, `posted` |
+| `final` | `true` once QC is submitted or posted. **Print only when `final` is true**; a draft can still change |
+| `moisture_pct` | Moisture %. With more than one variety, the average weighted by bags (each variety is in `lines`) |
+| `bag_status` | `received` (bags stay with us) or `returned` (bags go back to the party) |
+| `bags_total` / `bags_accepted` / `bags_rejected` / `bags_returned` | Bag counts. accepted = total − rejected − returned |
+| `claim` | `null` if no claim. `basis` `per_qtl` → `rate_per_qtl` (₹ per quintal); `basis` `total` → `amount` (₹). `reason` is the QC man's note |
+| `party`, `broker` | Names, when known (either may be `null`) |
+
+A sales (outbound) truck gives `422 VALIDATION` — receiving details are for purchase trucks only.
+
 ---
 
 ## Typical flow
@@ -196,3 +244,4 @@ Send it every 1–2 seconds while a truck is on the scale, or only when the read
 2. Truck unloads (purchase) or loads (sales) and is weighed again → `PUT /tickets/{ticket_ref}` with `second_weight_kg`.
 3. On any network error, retry the same request; it is safe.
 4. (Optional) While the truck is on the scale → `POST /live` every second or two.
+5. Purchase truck, before printing the slip → `GET /tickets/{ticket_ref}/receiving`; print moisture, bags and claim when `final` is `true`.

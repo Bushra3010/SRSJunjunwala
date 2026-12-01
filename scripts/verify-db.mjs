@@ -1483,6 +1483,41 @@ async function main() {
     check("after QC has started, a heavier second weight is refused with a clear conflict", /CONFLICT: .*QC has already started/.test(msg), msg);
   }
 
+  console.log("\nWeighbridge API: receiving details for the slip");
+  {
+    const sha = (k) => createHash("sha256").update(k).digest("hex");
+    const KEY = "srswb_rcv_" + randomUUID().replaceAll("-", "");
+    await as(users.admin, (tx) => tx.query("select public.wb_device_create('Kanta rcv', $1, 'srswb_rc')", [sha(KEY)]));
+    const api = (fn, ...args) => one(db, `select public.${fn}(${args.map((_, i) => "$" + (i + 1)).join(", ")}) as r`, args).then((x) => x.r);
+    await api("wb_api_create_ticket", sha(KEY), JSON.stringify({ rst: 9901, vehicle_no: "UP32RC9901", direction: "inbound", gross_kg: 24000, ticket_ref: "RCV-1" }));
+    const none = await api("wb_api_ticket_receiving", sha(KEY), "RCV-1");
+    check("before QC: receiving says not started", none.receiving.qc_status === "not_started" && none.receiving.final === false && none.ticket.rst === 9901, JSON.stringify(none));
+
+    const tk = await one(db, "select id from public.weighbridge_tickets where ticket_ref = 'RCV-1'");
+    const v = (await one(db, "select id from public.varieties order by name limit 1")).id;
+    const loc = (await one(db, "select id from public.locations order by name limit 1")).id;
+    const qid = (await as(users.qc_unloading, (tx) => one(tx, "select public.start_qc_inbound($1) as id", [tk.id]))).id;
+    await as(users.qc_unloading, async (tx) => {
+      await tx.query("update public.qc_inbound set location_id = $2, bag_status = 'returned', claim_basis = 'per_qtl', claim_rate = 25, claim_details = 'Discolour' where id = $1", [qid, loc]);
+      await tx.query("insert into public.qc_inbound_lines (qc_id, line_no, variety_id, moisture_pct, sacks_received, rejected_bags, returned_sacks) values ($1, 1, $2, 17.5, 400, 6, 4)", [qid, v]);
+    });
+    const draft = await api("wb_api_ticket_receiving", sha(KEY), "RCV-1");
+    check("a draft QC is shown but not final", draft.receiving.qc_status === "draft" && draft.receiving.final === false);
+    await as(users.qc_unloading, (tx) => tx.query("select public.submit_qc_inbound($1)", [qid]));
+    const r = (await api("wb_api_ticket_receiving", sha(KEY), "RCV-1")).receiving;
+    check("after submit: moisture 17.5, bags returned, 400 total / 390 accepted / 6 rejected / 4 returned",
+      r.final === true && Number(r.moisture_pct) === 17.5 && r.bag_status === "returned" && r.bags_total === 400 && r.bags_accepted === 390 && r.bags_rejected === 6 && r.bags_returned === 4, JSON.stringify(r));
+    check("the claim is sent: ₹25 per quintal, reason Discolour", r.claim?.basis === "per_qtl" && Number(r.claim.rate_per_qtl) === 25 && r.claim.reason === "Discolour", JSON.stringify(r.claim));
+
+    await api("wb_api_create_ticket", sha(KEY), JSON.stringify({ rst: 9902, vehicle_no: "UP32RC9902", direction: "outbound", tare_kg: 9000, ticket_ref: "RCV-2" }));
+    let msg = "";
+    try { await api("wb_api_ticket_receiving", sha(KEY), "RCV-2"); } catch (e) { msg = e.message; }
+    check("a sales truck has no receiving details (validation error)", /VALIDATION: receiving details are for purchase/.test(msg), msg);
+    msg = "";
+    try { await api("wb_api_ticket_receiving", sha("srswb_wrong_key_0000000000000000"), "RCV-1"); } catch (e) { msg = e.message; }
+    check("a wrong key gets nothing", /UNAUTHORISED/.test(msg), msg);
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 }
