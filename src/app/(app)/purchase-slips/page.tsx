@@ -1,35 +1,53 @@
 import Link from "next/link";
+import { randomUUID } from "node:crypto";
+import { Send } from "lucide-react";
 import { Card, Empty, Flash, PageHeader, Tabs } from "@/components/ui";
 import { hasRole, requireModule } from "@/lib/auth";
-import { ACCOUNT_EDITORS, rolesOf } from "@/lib/roles";
-import { STATUS_TONE, qtl, rs, slipDate, type Slip } from "@/lib/slips";
-import { buildSlip, enterDeduction, setKhad } from "./actions";
+import { ACCOUNT_EDITORS, SLIP_SENDERS, rolesOf } from "@/lib/roles";
+import { STATUS_TONE, qtl, rs, slipDate, waPhone, type Slip } from "@/lib/slips";
+import { filterQs, querySlips, readFilters } from "@/lib/slips-list";
+import { todayIST } from "@/lib/format";
+import { buildSlip, enterDeduction, paySlips, setKhad } from "./actions";
+import { SlipTable, type SlipRow } from "./slip-table";
 
 export const metadata = { title: "Purchase slips · SRS Factory" };
 
-type SP = { tab?: string; q?: string; error?: string; notice?: string };
+type SP = { tab?: string; q?: string; from?: string; to?: string; variety?: string; location?: string; send?: string; error?: string; notice?: string };
 type Row = Slip & { purchase_slip_lines: { id: string; label: string; pending: boolean; code: string | null; basis: string }[] };
+
+const MODES = ["RTGS", "NEFT", "IMPS", "UPI", "Cheque", "Cash", "Other"];
 
 export default async function SlipsPage({ searchParams }: { searchParams: Promise<SP> }) {
   const sp = await searchParams;
   const { supabase, profile } = await requireModule("purchase-slips");
-  const tab = ["pending", "draft", "final", "paid", "cancelled"].includes(sp.tab ?? "") ? sp.tab! : "all";
+  const f = readFilters(sp);
+  const { tab, q } = f;
   const canEdit = hasRole(profile, ACCOUNT_EDITORS);
-
-  let query = supabase
-    .from("purchase_slips")
-    .select("*, parties(name), brokers(name, phone), locations(name), purchase_slip_lines(id, label, pending, code, basis)")
-    .order("slip_date", { ascending: false })
-    .order("rst", { ascending: false })
-    .limit(200);
-  if (tab !== "all" && tab !== "pending") query = query.eq("status", tab);
-  if (tab === "pending") query = query.eq("status", "draft");
-  const q = (sp.q ?? "").trim();
-  if (/^\d+$/.test(q)) query = query.eq("rst", Number(q));
-  else if (q) query = query.or(`vehicle_no.ilike.%${q.replace(/[%,()]/g, "")}%,slip_no.ilike.%${q.replace(/[%,()]/g, "")}%`);
-  const { data } = await query;
-  let rows = (data ?? []) as unknown as Row[];
-  if (tab === "pending") rows = rows.filter((r) => r.purchase_slip_lines.some((l) => l.pending));
+  const canSend = hasRole(profile, SLIP_SENDERS);
+  const rows = await querySlips<Row>(supabase, f, "*, parties(name), brokers(name, phone), locations(name), purchase_slip_lines(id, label, pending, code, basis)");
+  const [{ data: varieties }, { data: locations }, { data: banks }] = await Promise.all([
+    supabase.from("varieties").select("name").eq("active", true).order("name"),
+    supabase.from("locations").select("id, name").eq("active", true).order("name"),
+    canEdit ? supabase.from("bank_accounts").select("id, name").eq("active", true).order("name") : Promise.resolve({ data: [] as { id: string; name: string }[] }),
+  ]);
+  // "Send to brokers": the ticked (or just paid) slips, one WhatsApp per broker.
+  const sendIds = (sp.send ?? "").split(",").filter((x) => /^[0-9a-f-]{36}$/.test(x)).slice(0, 200);
+  const toSend = sendIds.length
+    ? (((await supabase.from("purchase_slips").select("id, slip_no, rst, net_payable, status, broker_id, brokers(name, phone)").in("id", sendIds)).data ?? []) as unknown as {
+        id: string;
+        slip_no: string;
+        rst: number;
+        net_payable: number;
+        status: string;
+        broker_id: string | null;
+        brokers: { name: string; phone: string | null } | null;
+      }[])
+    : [];
+  const groups = [...new Map(toSend.map((x) => [x.broker_id ?? "none", x.brokers])).entries()].map(([key, b]) => ({
+    key,
+    broker: b,
+    slips: toSend.filter((x) => (x.broker_id ?? "none") === key),
+  }));
   const { data: types } = await supabase.from("purchase_deduction_types").select("code, entry_roles, entered_later");
   const mayEnter = (code: string | null) => {
     const t = (types ?? []).find((x) => x.code === code);
@@ -46,7 +64,27 @@ export default async function SlipsPage({ searchParams }: { searchParams: Promis
     const have = new Set((live ?? []).map((x) => x.qc_id));
     missing = ((posted ?? []) as unknown as typeof missing).filter((x) => !have.has(x.id)).slice(0, 30);
   }
-  const href = (t: string) => `/purchase-slips?tab=${t}${q ? `&q=${encodeURIComponent(q)}` : ""}`;
+  const href = (t: string) => `/purchase-slips?${filterQs(f, { tab: t })}`;
+  const listUrl = `/purchase-slips?${filterQs(f)}`;
+  const today = todayIST();
+  const tableRows: SlipRow[] = rows.map((r) => ({
+    id: r.id,
+    slip_no: r.slip_no,
+    date: slipDate(r.slip_date),
+    rst: r.rst,
+    vehicle_no: r.vehicle_no,
+    party: r.parties?.name ?? null,
+    broker: r.brokers?.name ?? null,
+    variety: r.variety,
+    location: r.locations?.name ?? null,
+    net_kg: Number(r.net_kg ?? 0),
+    amount: Number(r.amount ?? 0),
+    deductions: Number(r.total_deductions ?? 0),
+    payable: Number(r.net_payable ?? 0),
+    rate_missing: r.rate_per_qtl == null,
+    status: r.status,
+    pending: r.purchase_slip_lines.filter((l) => l.pending).map((l) => l.label),
+  }));
 
   return (
     <>
@@ -72,12 +110,97 @@ export default async function SlipsPage({ searchParams }: { searchParams: Promis
             { key: "cancelled", label: "Cancelled", href: href("cancelled") },
           ]}
         />
-        <form className="flex gap-2">
-          <input type="hidden" name="tab" value={tab} />
-          <input name="q" defaultValue={q} className="input w-56" placeholder="RST, vehicle or slip no." aria-label="Search slips" />
-          <button className="btn-secondary">Search</button>
-        </form>
       </div>
+      <form className="card mb-4 flex flex-wrap items-end gap-3 p-4">
+        <input type="hidden" name="tab" value={tab === "all" ? "" : tab} />
+        <label className="label">
+          From
+          <input name="from" type="date" defaultValue={f.from} max={today} className="input mt-1" />
+        </label>
+        <label className="label">
+          To
+          <input name="to" type="date" defaultValue={f.to} max={today} className="input mt-1" />
+        </label>
+        <label className="label">
+          Variety
+          <select name="variety" defaultValue={f.variety} className="input mt-1 w-40">
+            <option value="">All varieties</option>
+            {(varieties ?? []).map((v) => (
+              <option key={v.name}>{v.name}</option>
+            ))}
+          </select>
+        </label>
+        <label className="label">
+          Location
+          <select name="location" defaultValue={f.location} className="input mt-1 w-40">
+            <option value="">All locations</option>
+            {(locations ?? []).map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="label">
+          Search
+          <input name="q" defaultValue={q} className="input mt-1 w-44" placeholder="RST, vehicle or slip no." />
+        </label>
+        <button className="btn-primary">Apply</button>
+        <Link href={`/purchase-slips?${filterQs(f, { from: today, to: today })}`} className="btn-secondary">
+          Today
+        </Link>
+        {(f.from || f.to || f.variety || f.location || q) && (
+          <Link href={`/purchase-slips?${filterQs({ ...f, from: "", to: "", variety: "", location: "", q: "" })}`} className="text-[13px] font-semibold text-accent underline">
+            Clear filters
+          </Link>
+        )}
+      </form>
+      {rows.length > 0 && (
+        <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {[
+            ["Slips", String(rows.length)],
+            ["Net weight", `${qtl(rows.reduce((a, r) => a + Number(r.net_kg ?? 0), 0))} q`],
+            ["Amount", `₹${rs(rows.reduce((a, r) => a + Number(r.amount ?? 0), 0))}`],
+            ["Payable", `₹${rs(rows.reduce((a, r) => a + Number(r.net_payable ?? 0), 0))}`],
+          ].map(([k, v]) => (
+            <div key={k} className="card p-3">
+              <p className="text-[12px] font-semibold text-muted">{k}</p>
+              <p className="text-[18px] font-extrabold tabular-nums text-ink">{v}</p>
+            </div>
+          ))}
+        </div>
+      )}
+      {groups.length > 0 && (
+        <Card tone="#1f6b32" title="Send to brokers on WhatsApp" className="mb-5" actions={<Link href={listUrl} className="text-xs font-bold text-accent">Close</Link>}>
+          <ul className="divide-y divide-line">
+            {groups.map((g) => {
+              const phone = waPhone(g.broker?.phone);
+              return (
+                <li key={g.key} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-[13px]">
+                  <span>
+                    <b className="text-ink">{g.broker?.name ?? "No broker"}</b> · {phone ? `+${phone}` : <span className="text-danger">no mobile number</span>}
+                    <span className="block text-muted">
+                      {g.slips.length} slip{g.slips.length === 1 ? "" : "s"} (RST {g.slips.map((x) => x.rst).join(", ")}) · ₹{rs(g.slips.reduce((a, x) => a + Number(x.net_payable ?? 0), 0))}
+                    </span>
+                  </span>
+                  {g.broker && (
+                    <a
+                      href={`/api/slips/whatsapp?ids=${g.slips.map((x) => x.id).join(",")}`}
+                      target="_blank"
+                      rel="noopener"
+                      className={`btn-accent ${phone ? "" : "pointer-events-none opacity-50"}`}
+                      aria-disabled={!phone}
+                    >
+                      <Send className="size-4" /> Send on WhatsApp
+                    </a>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          <p className="px-4 pb-3 text-[12px] text-muted">Each button opens WhatsApp with that broker&apos;s slips in one message; press Send in WhatsApp. Add missing numbers under Slip parameters → Brokers.</p>
+        </Card>
+      )}
       {missing.length > 0 && (
         <Card title={`Posted trucks without a slip (${missing.length})`} className="mb-5">
           <ul className="divide-y divide-line">
@@ -97,7 +220,20 @@ export default async function SlipsPage({ searchParams }: { searchParams: Promis
       )}
       <Card>
         {rows.length === 0 ? (
-          <Empty>No slips here yet. Slips appear when an unloading QC is posted.</Empty>
+          <Empty>No slips match. Slips appear when an unloading QC is posted.</Empty>
+        ) : tab !== "pending" ? (
+          <SlipTable
+            rows={tableRows}
+            detailQs={filterQs(f)}
+            listUrl={listUrl}
+            canPay={canEdit && tableRows.some((r) => r.status === "final")}
+            canSend={canSend}
+            banks={banks ?? []}
+            modes={MODES}
+            today={today}
+            requestId={randomUUID()}
+            pay={paySlips}
+          />
         ) : (
           <div className="overflow-x-auto">
             <table className="table">
@@ -122,7 +258,7 @@ export default async function SlipsPage({ searchParams }: { searchParams: Promis
                   return (
                     <tr key={r.id}>
                       <td>
-                        <Link href={`/purchase-slips/${r.id}`} className="font-semibold text-accent hover:underline">
+                        <Link href={`/purchase-slips/${r.id}?${filterQs(f)}`} className="font-semibold text-accent hover:underline">
                           {r.slip_no}
                         </Link>
                       </td>

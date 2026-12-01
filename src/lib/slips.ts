@@ -185,3 +185,22 @@ export function slipMessage(s: Slip, lines: SlipLine[], link: string) {
     .filter(Boolean)
     .join("\n");
 }
+
+
+/** One WhatsApp message to a broker covering several slips (bulk send after payment). */
+export function brokerMessage(slips: Slip[], links: string[]) {
+  const total = slips.reduce((a, x) => a + Number(x.net_payable ?? 0), 0);
+  const q = slips.reduce((a, x) => a + Number(x.net_kg ?? 0), 0);
+  const rows = slips.map(
+    (x, i) =>
+      `${i + 1}. ${slipDate(x.slip_date)} · RST ${x.rst} · ${x.vehicle_no}\n   ${x.parties?.name ?? "—"} · ${x.variety ?? "Paddy"} · ${qtl(x.net_kg)} q\n   Payable ₹${rs(x.net_payable)}${x.status === "paid" ? " · Paid" : ""}\n   ${links[i]}`,
+  );
+  return [
+    `*Purchase slips · ${slips[0]?.brokers?.name ?? "Broker"}*`,
+    ...rows,
+    `*Total: ${slips.length} truck${slips.length === 1 ? "" : "s"} · ${qtl(q)} q · ₹${rs(total)}*`,
+    slips.every((x) => x.status === "paid") ? "Payment done." : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}

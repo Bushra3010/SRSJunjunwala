@@ -15,13 +15,15 @@ import { slipLink } from "@/lib/slips-server";
 import { whatsappConfigured } from "@/lib/whatsapp";
 import { cancelSlip, enterDeduction, finalizeSlip, openWhatsApp, paySlip, rebuildSlip, saveSlip, sendSlipAuto, setKhad } from "../actions";
 import { SlipEditor } from "../slip-editor";
+import { ReviewNav } from "../review-nav";
+import { filterQs, querySlips, readFilters } from "@/lib/slips-list";
 
 export const metadata = { title: "Purchase slip · SRS Factory" };
 
 const MODES = ["RTGS", "NEFT", "IMPS", "UPI", "Cheque", "Cash", "Other"];
 const SEND_TEXT: Record<string, string> = { opened: "WhatsApp opened", sent: "Sent", failed: "Failed", not_configured: "Not set up" };
 
-export default async function SlipPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; notice?: string; edit?: string }> }) {
+export default async function SlipPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | undefined>> }) {
   const { id } = await params;
   const sp = await searchParams;
   const { supabase, profile } = await requireModule("purchase-slips");
@@ -79,6 +81,17 @@ export default async function SlipPage({ params, searchParams }: { params: Promi
     );
   }
 
+  // Daily review: previous / next slip in the list this slip was opened from (same filters).
+  const f = readFilters(sp);
+  const fromList = !!(sp.tab || sp.from || sp.to || sp.variety || sp.location || sp.q);
+  const qs = filterQs(f);
+  const order = fromList ? await querySlips<{ id: string }>(supabase, f, "id, purchase_slip_lines(pending)") : [];
+  const at = order.findIndex((x) => x.id === id);
+  const go = (i: number) => (i >= 0 && i < order.length ? `/purchase-slips/${order[i]!.id}?${qs}` : null);
+  const prevUrl = at >= 0 ? go(at - 1) : null;
+  const nextUrl = at >= 0 ? go(at + 1) : null;
+  const here = fromList ? `/purchase-slips/${id}?${qs}` : `/purchase-slips/${id}`;
+
   const banks = canEdit && slip.status === "final" ? ((await supabase.from("bank_accounts").select("id, name").eq("active", true).order("name")).data ?? []) : [];
 
   return (
@@ -105,6 +118,7 @@ export default async function SlipPage({ params, searchParams }: { params: Promi
       <div className="no-print">
         <Flash error={sp.error} notice={sp.notice} />
       </div>
+      {fromList && at >= 0 && <ReviewNav prev={prevUrl} next={nextUrl} list={`/purchase-slips?${qs}`} pos={at + 1} total={order.length} />}
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
         <div className="card overflow-hidden">
@@ -175,11 +189,18 @@ export default async function SlipPage({ params, searchParams }: { params: Promi
             </Note>
           )}
           {canEdit && slip.status === "draft" && slip.rate_per_qtl != null && (
-            <Card title="Finalise">
+            <Card title="Approve">
               <form action={finalizeSlip} className="space-y-3 p-4">
                 <input type="hidden" name="id" value={id} />
-                <p className="text-[13px] text-muted">Check the figures, then finalise. After that, changes need a reason and are kept as revisions.</p>
-                <button className="btn-primary w-full">Finalise slip · ₹{rs(slip.net_payable)}</button>
+                <input type="hidden" name="here" value={here} />
+                {nextUrl && <input type="hidden" name="next" value={nextUrl} />}
+                <p className="text-[13px] text-muted">
+                  Check the figures, then approve. The slip moves to Final (to pay). It can still be edited (Edit slip); changes are kept as revisions.
+                </p>
+                <button className="btn-primary w-full">
+                  Approve · ₹{rs(slip.net_payable)}
+                  {nextUrl ? " · next slip" : ""}
+                </button>
               </form>
             </Card>
           )}

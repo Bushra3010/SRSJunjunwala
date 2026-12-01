@@ -1,6 +1,6 @@
 "use server";
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
@@ -72,12 +72,15 @@ export async function setKhad(fd: FormData) {
 
 export async function finalizeSlip(fd: FormData) {
   const id = str(fd, "id");
+  const here = str(fd, "here") || page(id);
   const supabase = await createClient();
   const { error } = await supabase.rpc("finalize_purchase_slip", { p_slip: id });
-  if (error) back(page(id), { error });
+  if (error) back(here, { error });
   revalidatePath(page(id));
   revalidatePath("/purchase-slips");
-  back(page(id), { notice: "Slip is final" });
+  // Approving during a daily review moves straight on to the next slip.
+  const next = str(fd, "next");
+  back(next.startsWith("/purchase-slips/") ? next : here, { notice: "Approved — moved to Final (to pay)" });
 }
 
 export async function cancelSlip(fd: FormData) {
@@ -172,4 +175,64 @@ export async function buildSlip(fd: FormData) {
   if (error) back("/purchase-slips", { error });
   revalidatePath("/purchase-slips");
   back(page(data as string), { notice: "Slip built from the posted QC" });
+}
+
+
+/** Pay several final slips at once (one payment each, same mode / date / bank / UTR), then send to brokers. */
+export async function paySlips(fd: FormData) {
+  const ids = fd.getAll("ids").map(String).filter(Boolean);
+  const list = str(fd, "list") || "/purchase-slips?tab=final";
+  if (!ids.length) back(list, { error: "Tick the slips that are paid" });
+  if (ids.length > 100) back(list, { error: "Pay at most 100 slips at a time" });
+  const mode = str(fd, "mode");
+  const batch = str(fd, "request_id") || randomUUID();
+  const supabase = await createClient();
+  const paid: string[] = [];
+  const failed: string[] = [];
+  for (const id of ids) {
+    const { error } = await supabase.rpc("pay_purchase_slip", {
+      p_slip: id,
+      p_bank: mode === "Cash" ? null : optStr(fd, "bank_account_id"),
+      p_mode: mode,
+      p_reference: optStr(fd, "reference"),
+      p_paid_on: str(fd, "paid_on"),
+      p_request: uuidFor(batch, id),
+    });
+    if (error) failed.push(error.message);
+    else paid.push(id);
+  }
+  revalidatePath("/purchase-slips");
+  revalidatePath("/accounts");
+
+  // Automatic WhatsApp (Business API) when it is switched on; otherwise the broker buttons open WhatsApp.
+  const { data: auto } = await supabase.from("calc_settings").select("value").eq("key", "slip_auto_whatsapp").maybeSingle();
+  let sent = 0;
+  const toSend: string[] = [];
+  for (const id of paid) {
+    if (Number(auto?.value) === 1) {
+      const r = await autoSend(id, "After bulk payment");
+      if (r.status === "sent") {
+        sent++;
+        continue;
+      }
+    }
+    toSend.push(id);
+  }
+  const notice = [
+    `${paid.length} slip${paid.length === 1 ? "" : "s"} marked paid`,
+    sent ? `${sent} sent to brokers on WhatsApp` : "",
+    toSend.length ? "send the rest to the brokers below" : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const url = new URL(list, "http://x");
+  url.searchParams.set("tab", "paid");
+  if (toSend.length) url.searchParams.set("send", toSend.join(","));
+  back(url.pathname + url.search, { notice, error: failed.length ? `${failed.length} not paid: ${failed[0]}` : undefined });
+}
+
+/** A stable request id per slip in one bulk payment, so a double click never pays twice. */
+function uuidFor(batch: string, id: string) {
+  const h = createHash("sha256").update(`${batch}:${id}`).digest("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
