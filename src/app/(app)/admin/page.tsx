@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Building2, Handshake, LogIn, Plus, Search, ShieldCheck, Store, UserCheck, Users as UsersIcon, Warehouse, Wheat } from "lucide-react";
 import { AppCard, Badge, Card, Empty, Flash, Note, PageHeader, Section, StatCard, Tabs, Toggle } from "@/components/ui";
 import { dateTime, num } from "@/lib/format";
+import { BulkUpload } from "./bulk-upload";
 import { addMaster, createUser, resetPassword, toggleMaster, updatePermissions, updateSetting, updateUser, updateVariety } from "./actions";
 
 type SP = { tab?: string; error?: string; notice?: string; q?: string; role?: string; status?: string; edit?: string };
@@ -476,6 +477,9 @@ async function Masters({ supabase }: { supabase: Sb }) {
 
   return (
     <>
+      <Card tone={C.gold} title="Bulk upload" className="mb-6">
+        <BulkUpload />
+      </Card>
       <Section title="Varieties" description="Paddy and rice varieties used in QC, orders, stock and production. Bag weight, estimated yield and the standard paddy weight per soaking tank (tanks are not weighed) drive the calculations.">
         <div className={grid}>
           {varieties?.map((v, i) => (

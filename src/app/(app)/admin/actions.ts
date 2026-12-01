@@ -4,8 +4,9 @@ import { revalidatePath } from "next/cache";
 import { createClient as createAdminClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { getSession, getPlantId } from "@/lib/auth";
-import { NAV_KEYS, ROLES, type Role } from "@/lib/roles";
+import { NAV_KEYS, ROLES, rolesOf, type Role } from "@/lib/roles";
 import { back, optNum, optStr, str } from "@/lib/actions";
+import { BULK_SPECS, cleanPhone, codeFrom, locationKind, nameKey, parseBulk, partyKind, type BulkKind } from "@/lib/bulk-masters";
 
 async function requireAdmin(path: string) {
   const s = await getSession();
@@ -189,4 +190,97 @@ export async function updateSetting(fd: FormData) {
   if (error) back(path, { error });
   revalidatePath("/admin");
   back(path, { notice: "Setting saved. It applies to records posted from now on; posted records keep their snapshot." });
+}
+
+
+export type BulkResult = { kind?: BulkKind; added?: number; updated?: number; skipped?: { line: number; name: string; reason: string }[]; error?: string };
+
+/**
+ * Bulk upload of parties, brokers, varieties or locations from pasted Excel rows or a CSV file.
+ * A name that already exists is not added again; its empty phone / GSTIN / brokerage is filled in.
+ */
+export async function bulkUploadMasters(_prev: BulkResult | null, fd: FormData): Promise<BulkResult> {
+  const kind = str(fd, "kind") as BulkKind;
+  if (!(kind in BULK_SPECS)) return { error: "Choose what to upload" };
+  const s = await getSession();
+  if (!s?.profile?.active || !rolesOf(s.profile).some((r) => r === "admin" || r === "management")) return { error: "Only admin or management can upload masters" };
+  const rows = parseBulk(kind, str(fd, "text"));
+  if (!rows.length) return { kind, error: "Nothing to upload. Paste rows from Excel or choose a CSV file." };
+  if (rows.length > 2000) return { kind, error: "Upload at most 2000 rows at a time." };
+
+  const supabase = await createClient();
+  const { data: existing, error: exErr } = await supabase.from(kind).select("*");
+  if (exErr) return { kind, error: exErr.message };
+  const byName = new Map((existing ?? []).map((r) => [nameKey(String(r.name)), r as Record<string, unknown>]));
+  const codes = new Set((existing ?? []).map((r) => String((r as Record<string, unknown>).code ?? "").toUpperCase()));
+  const plant = kind === "locations" ? await getPlantId() : null;
+  const uniqueCode = (want: string) => {
+    let c = want.toUpperCase();
+    for (let i = 2; codes.has(c); i++) c = `${want.toUpperCase().slice(0, 17)}-${i}`;
+    codes.add(c);
+    return c;
+  };
+
+  const skipped: NonNullable<BulkResult["skipped"]> = [];
+  const inserts: Record<string, unknown>[] = [];
+  let updated = 0;
+  for (const r of rows) {
+    const v = r.values;
+    if (r.error) {
+      skipped.push({ line: r.line, name: v.name || "—", reason: r.error });
+      continue;
+    }
+    const old = byName.get(nameKey(v.name));
+    if (old) {
+      // Fill in only what is empty on the existing record.
+      const patch: Record<string, unknown> = {};
+      const phone = cleanPhone(v.phone);
+      if ((kind === "parties" || kind === "brokers") && phone && !old.phone) patch.phone = phone;
+      if (kind === "parties" && v.gstin && !old.gstin) patch.gstin = v.gstin.toUpperCase();
+      if (kind === "brokers" && v.commission && !Number(old.commission_per_qtl)) patch.commission_per_qtl = Number(v.commission);
+      if (Object.keys(patch).length) {
+        const { error } = await supabase.from(kind).update(patch).eq("id", old.id as string);
+        if (error) skipped.push({ line: r.line, name: v.name, reason: error.message });
+        else updated++;
+      } else skipped.push({ line: r.line, name: v.name, reason: "Already in the list" });
+      continue;
+    }
+    switch (kind) {
+      case "parties":
+        inserts.push({ name: v.name, phone: cleanPhone(v.phone), kind: partyKind(v.kind), gstin: v.gstin ? v.gstin.toUpperCase() : null });
+        break;
+      case "brokers":
+        inserts.push({ name: v.name, phone: cleanPhone(v.phone), ...(v.commission ? { commission_per_qtl: Number(v.commission) } : {}) });
+        break;
+      case "varieties":
+        inserts.push({
+          name: v.name,
+          code: uniqueCode(v.code || codeFrom(v.name, "")),
+          default_bag_weight_kg: v.bag ? Number(v.bag) : 50,
+          est_yield_pct: v.yield ? Number(v.yield) : 65,
+        });
+        break;
+      case "locations":
+        inserts.push({ name: v.name, code: uniqueCode(v.code || codeFrom(v.name, "-")), kind: locationKind(v.kind), plant_id: plant });
+        break;
+    }
+  }
+
+  let added = 0;
+  for (let i = 0; i < inserts.length; i += 200) {
+    const chunk = inserts.slice(i, i + 200);
+    const { error } = await supabase.from(kind).insert(chunk);
+    if (!error) {
+      added += chunk.length;
+      continue;
+    }
+    // A bad row fails its chunk: save the rest one by one and report the bad ones.
+    for (const row of chunk) {
+      const { error: e } = await supabase.from(kind).insert(row);
+      if (e) skipped.push({ line: 0, name: String(row.name), reason: e.message });
+      else added++;
+    }
+  }
+  revalidatePath("/admin");
+  return { kind, added, updated, skipped };
 }
