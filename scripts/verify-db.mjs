@@ -1629,6 +1629,101 @@ async function main() {
       (await as(users.foreman, (tx) => all(tx, "select * from public.qc_inbound_po_alloc"))).length === 0);
   }
 
+  console.log("\nPOs by vehicle (\"3 trali @2200\"): one vehicle and its estimate off the PO; accountant approves");
+  {
+    const v = (await one(db, "select id from public.varieties where code = 'HYB'")).id;
+    const loc = (await one(db, "select id from public.locations where code = 'SFDJ'")).id;
+    const ann = (await one(db, "select id from public.parties where name = 'Annapurna Trading Co'")).id;
+    const mkPo = (line) => as(users.commercial, async (tx) => {
+      const p = await one(tx, "insert into public.purchase_orders (plant_id, supplier_id) values ($1, $2) returning id, po_no", [PLANT, ann]);
+      const l = await one(tx, `insert into public.po_lines (po_id, line_no, variety_id, ordered_kg, rate_per_qtl, vehicle_type, vehicle_count, kg_per_vehicle)
+                               values ($1, 1, $2, $3, $4, $5, $6, $7) returning *`,
+        [p.id, v, line.kg ?? 1, line.rate, line.type ?? null, line.count ?? null, line.per ?? null]);
+      return { ...l, no: p.po_no };
+    });
+    let rst = 99100;
+    const truck = async (netKg, lines) => {
+      rst += 1;
+      const tk = await as(users.weighbridge_operator, (tx) =>
+        one(tx, `insert into public.weighbridge_tickets (plant_id, rst, vehicle_no, direction, gross_kg, tare_kg, weighed_at)
+                 values ($1, $2, $3, 'inbound', $4, 6000, now() - interval '1 hour') returning id`, [PLANT, rst, `UP 32 VP ${rst}`, netKg + 6000]));
+      await as(users.weighbridge_operator, (tx) => tx.query("select public.set_ticket_saudas($1, null, null, $2::uuid[])", [tk.id, lines]));
+      const qid = (await as(users.qc_unloading, (tx) => one(tx, "select public.start_qc_inbound($1) as id", [tk.id]))).id;
+      await as(users.qc_unloading, async (tx) => {
+        await tx.query("update public.qc_inbound set location_id = $2, bag_status = 'received' where id = $1", [qid, loc]);
+        await tx.query("insert into public.qc_inbound_lines (qc_id, line_no, variety_id, po_line_id, moisture_pct, sacks_received) values ($1, 1, $2, $3, 15, 200)", [qid, v, lines[0]]);
+        await tx.query("select public.submit_qc_inbound($1)", [qid]);
+      });
+      await as(users.qc_head, (tx) => tx.query("select public.post_qc_inbound($1)", [qid]));
+      const alloc = await all(db, "select po_line_id, kg::numeric, po_kg::numeric, vehicles, over_kg::numeric, needs_approval, approved_at from public.qc_inbound_po_alloc where qc_id = $1 order by seq", [qid]);
+      const slip = await one(db, "select * from public.purchase_slips where qc_id = $1", [qid]);
+      return { qid, alloc: alloc.map((a) => ({ line: a.po_line_id, kg: Number(a.kg), po: Number(a.po_kg), veh: a.vehicles, over: Number(a.over_kg), wait: a.needs_approval && !a.approved_at })), slip };
+    };
+    const bal = (line) => one(db, "select remaining_kg::numeric as left, vehicles_used, awaiting_approval from public.po_line_balances where po_line_id = $1", [line]);
+
+    // "Dhan 3 trali 2200": no estimate typed, so the trali setting (90 q) is used.
+    const trali = await mkPo({ type: "trali", count: 3, rate: 2200 });
+    check("3 trali with no estimate typed = 3 × 90 q = 270 q on the PO", Number(trali.kg_per_vehicle) === 9000 && Number(trali.ordered_kg) === 27000, JSON.stringify(trali));
+    // "1 trala @2225" with the estimate changed on the PO.
+    const trala = await mkPo({ type: "trala", count: 1, per: 12000, rate: 2225 });
+    check("1 trala with 120 q typed on the PO = 120 q", Number(trala.ordered_kg) === 12000);
+    await expectError("an unknown vehicle type is refused", users.commercial,
+      (tx) => tx.query("insert into public.po_lines (po_id, line_no, variety_id, ordered_kg, vehicle_type, vehicle_count) values ($1, 2, $2, 1, 'bus', 1)", [trali.po_id, v]), /must be pickup, trali, trala or truck/);
+
+    const t1 = await truck(9640, [trali.id]);
+    check("a 96.40 q trali takes 1 vehicle and 90 q off the PO (not 96.40 q)",
+      t1.alloc.length === 1 && t1.alloc[0].kg === 9640 && t1.alloc[0].po === 9000 && t1.alloc[0].veh === 1 && t1.alloc[0].wait, JSON.stringify(t1.alloc));
+    let b = await bal(trali.id);
+    check("PO: 180 q and 2 of 3 trali left, 1 deduction awaiting the accountant", Number(b.left) === 18000 && b.vehicles_used === 1 && b.awaiting_approval === 1, JSON.stringify(b));
+    check("the slip pays the actual weight at the PO rate: 96.40 q × 2200 = ₹2,12,080, not flagged",
+      Number(t1.slip.amount) === 212080 && Number(t1.slip.rate_per_qtl) === 2200 && t1.slip.flagged === false, `${t1.slip.amount}`);
+    const ws = await as(users.weighbridge_operator, (tx) => one(tx, "select * from public.weighbridge_open_saudas('inbound') where line_id = $1", [trali.id]));
+    check("the weighbridge sees 2 of 3 trali left", ws.vehicle_type === "trali" && ws.vehicle_count === 3 && ws.vehicles_left === 2, JSON.stringify(ws));
+
+    // The slip cannot be approved while the PO deduction waits.
+    let msg = "";
+    try {
+      await db.query("begin");
+      await db.query("select set_config('app.via_rpc', 'on', true)");
+      await db.query("update public.purchase_slips set status = 'final' where id = $1", [t1.slip.id]);
+    } catch (e) { msg = e.message; } finally { await db.query("rollback"); }
+    check("a slip is not approved while its PO deduction waits", /Approve the PO deduction/.test(msg), msg);
+    const ded = await as(users.accountant, (tx) => all(tx, "select * from public.slip_po_deductions($1)", [t1.slip.id]));
+    check("the accountant sees the deduction: PO, 1 trali, 90 q, waiting", ded.length === 1 && ded[0].po_no === trali.no && ded[0].vehicle_type === "trali" && ded[0].vehicles === 1 && Number(ded[0].po_kg) === 9000 && !ded[0].approved_at, JSON.stringify(ded));
+    check("…and the slip is listed as awaiting the PO check", (await as(users.accountant, (tx) => all(tx, "select * from public.slips_awaiting_po_check() x"))).some((r) => Object.values(r)[0] === t1.qid));
+    await expectError("QC cannot approve the PO deduction", users.qc_unloading, (tx) => tx.query("select public.approve_po_deduction($1)", [t1.slip.id]), /PERMISSION_DENIED/);
+    await as(users.accountant, (tx) => tx.query("select public.approve_po_deduction($1)", [t1.slip.id]));
+    b = await bal(trali.id);
+    check("approved: nothing awaiting, the PO still shows 2 trali left", b.awaiting_approval === 0 && b.vehicles_used === 1 && Number(b.left) === 18000, JSON.stringify(b));
+
+    // One trala booked, two come: the second is flagged.
+    const t2 = await truck(13500, [trala.id]);
+    check("the booked trala takes 120 q off its PO (actual 135 q)", t2.alloc[0].po === 12000 && t2.alloc[0].kg === 13500 && t2.slip.flagged === false);
+    const t3 = await truck(11000, [trala.id]);
+    check("a second trala on a 1-trala PO is flagged: no trala left", t3.slip.flagged === true && /has no trala left \(all 1 used\)/.test(t3.slip.flag_reason ?? ""), t3.slip.flag_reason);
+
+    // A full vehicle PO first in the list is skipped; the next PO takes the truck.
+    const wpo = await mkPo({ kg: 50000, rate: 2150 });
+    const t4 = await truck(10000, [trala.id, wpo.id]);
+    check("a vehicle PO with none left is skipped; the weight PO takes the actual 100 q",
+      t4.alloc.length === 1 && t4.alloc[0].line === wpo.id && t4.alloc[0].po === 10000 && !t4.alloc[0].wait && t4.slip.flagged === false, JSON.stringify(t4.alloc));
+
+    // The accountant moves the flagged truck to the weight PO.
+    await as(users.accountant, (tx) => tx.query("select public.move_po_deduction($1, $2)", [t3.slip.id, wpo.id]));
+    const s3 = await one(db, "select * from public.purchase_slips where id = $1", [t3.slip.id]);
+    const a3 = await all(db, "select po_line_id, po_kg::numeric, needs_approval from public.qc_inbound_po_alloc where qc_id = $1", [t3.qid]);
+    check("moved to the weight PO: 110 q off it, new rate ₹2150, amount ₹2,36,500, no longer flagged",
+      a3.length === 1 && a3[0].po_line_id === wpo.id && Number(a3[0].po_kg) === 11000 && Number(s3.rate_per_qtl) === 2150 && Number(s3.amount) === 236500 && s3.flagged === false,
+      JSON.stringify({ a3, r: s3.rate_per_qtl, amt: s3.amount }));
+    check("the trala PO is back to 1 of 1 used", (await bal(trala.id)).vehicles_used === 1);
+    await expectError("QC cannot move a truck to another PO", users.qc_unloading, (tx) => tx.query("select public.move_po_deduction($1, $2)", [t3.slip.id, trala.id]), /PERMISSION_DENIED/);
+    const choices = await as(users.accountant, (tx) => all(tx, "select * from public.slip_po_choices($1)", [t3.slip.id]));
+    const ch = (line) => choices.find((c) => c.po_line_id === line);
+    check("the accountant's 'move to' list shows open POs of the variety, with vehicles or quintals left",
+      ch(trali.id)?.vehicles_left === 2 && ch(trala.id)?.vehicles_left === 0 && ch(wpo.id)?.vehicle_type === null && Number(ch(wpo.id)?.remaining_kg) === 29000,
+      JSON.stringify(choices.filter((c) => [trali.id, trala.id, wpo.id].includes(c.po_line_id))));
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 }

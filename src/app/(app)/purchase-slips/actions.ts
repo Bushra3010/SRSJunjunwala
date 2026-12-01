@@ -83,6 +83,32 @@ export async function finalizeSlip(fd: FormData) {
   back(next.startsWith("/purchase-slips/") ? next : here, { notice: "Approved — moved to Final (to pay)" });
 }
 
+/** The truck was booked on a vehicle PO: the accountant confirms one vehicle comes off that PO. */
+export async function approvePoDeduction(fd: FormData) {
+  const id = str(fd, "id");
+  const here = str(fd, "here") || page(id);
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("approve_po_deduction", { p_slip: id });
+  if (error) back(here, { error });
+  revalidatePath("/purchase-slips");
+  revalidatePath("/purchase-orders");
+  back(here, { notice: "PO deduction approved" });
+}
+
+/** Puts the truck on another PO line; the deduction is worked out again and waits for approval. */
+export async function movePoDeduction(fd: FormData) {
+  const id = str(fd, "id");
+  const here = str(fd, "here") || page(id);
+  const line = optStr(fd, "po_line_id");
+  if (!line) back(here, { error: "Choose the PO to move this truck to" });
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("move_po_deduction", { p_slip: id, p_po_line: line });
+  if (error) back(here, { error });
+  revalidatePath("/purchase-slips");
+  revalidatePath("/purchase-orders");
+  back(here, { notice: "Truck moved to the other PO. Check the rate and the deduction, then approve." });
+}
+
 export async function cancelSlip(fd: FormData) {
   const id = str(fd, "id");
   const supabase = await createClient();

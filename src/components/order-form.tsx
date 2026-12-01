@@ -5,7 +5,17 @@ import { Plus, Trash2 } from "lucide-react";
 import type { Option, Variety } from "@/lib/types";
 
 // Quantity is typed in quintals; the server still receives kilograms.
-type Line = { variety_id: string; ordered_q: string; rate_per_qtl: string };
+// A purchase line may be booked as vehicles ("3 trali @2200"): type x count x estimated q each.
+type Line = { variety_id: string; ordered_q: string; rate_per_qtl: string; by: "weight" | "vehicle"; vehicle_type: string; vehicle_count: string; q_per_vehicle: string };
+export const VEHICLES = [
+  { key: "pickup", label: "Pickup", range: "50-60 q" },
+  { key: "trali", label: "Trali", range: "80-100 q" },
+  { key: "trala", label: "Trala", range: "100-200 q" },
+  { key: "truck", label: "Truck", range: "250-350 q" },
+] as const;
+const blank = (): Line => ({ variety_id: "", ordered_q: "", rate_per_qtl: "", by: "weight", vehicle_type: "", vehicle_count: "", q_per_vehicle: "" });
+/** Quintals on the line: typed, or vehicles x estimate. */
+const lineQ = (l: Line) => (l.by === "vehicle" ? (Number(l.vehicle_count) || 0) * (Number(l.q_per_vehicle) || 0) : Number(l.ordered_q) || 0);
 
 /** Create form shared by purchase and sales orders. */
 export function OrderForm({
@@ -13,24 +23,36 @@ export function OrderForm({
   parties,
   brokers,
   varieties,
+  vehicleKg = {},
   action,
 }: {
   kind: "purchase" | "sales";
   parties: Option[];
   brokers?: Option[];
   varieties: Variety[];
+  /** Default estimated kg per vehicle type (settings vehicle_kg_<type>). */
+  vehicleKg?: Record<string, number>;
   action: (fd: FormData) => Promise<void>;
 }) {
-  const [lines, setLines] = useState<Line[]>([{ variety_id: "", ordered_q: "", rate_per_qtl: "" }]);
+  const [lines, setLines] = useState<Line[]>([blank()]);
   const update = (i: number, patch: Partial<Line>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
-  const totalQ = lines.reduce((s, l) => s + (Number(l.ordered_q) || 0), 0);
-  const value = lines.reduce((s, l) => s + (Number(l.ordered_q) || 0) * (Number(l.rate_per_qtl) || 0), 0);
+  const totalQ = lines.reduce((s, l) => s + lineQ(l), 0);
+  const value = lines.reduce((s, l) => s + lineQ(l) * (Number(l.rate_per_qtl) || 0), 0);
   // What is posted: quintals back to kilograms, which is what the action stores.
-  const payload = lines.map((l) => ({
-    variety_id: l.variety_id,
-    ordered_kg: Math.round((Number(l.ordered_q) || 0) * 10000) / 100,
-    rate_per_qtl: l.rate_per_qtl,
-  }));
+  const payload = lines.map((l) =>
+    l.by === "vehicle"
+      ? {
+          variety_id: l.variety_id,
+          ordered_kg: Math.round(lineQ(l) * 10000) / 100,
+          rate_per_qtl: l.rate_per_qtl,
+          vehicle_type: l.vehicle_type,
+          vehicle_count: l.vehicle_count,
+          kg_per_vehicle: Math.round((Number(l.q_per_vehicle) || 0) * 10000) / 100,
+        }
+      : { variety_id: l.variety_id, ordered_kg: Math.round((Number(l.ordered_q) || 0) * 10000) / 100, rate_per_qtl: l.rate_per_qtl },
+  );
+  const pickVehicle = (i: number, type: string) =>
+    update(i, { vehicle_type: type, q_per_vehicle: vehicleKg[type] ? String(vehicleKg[type] / 100) : "" });
 
   return (
     <form action={action} className="space-y-6 p-5">
@@ -75,7 +97,7 @@ export function OrderForm({
       <div>
         <div className="mb-2 flex items-center justify-between">
           <h3 className="text-sm font-semibold">Order lines</h3>
-          <button type="button" className="btn-secondary py-1" onClick={() => setLines((ls) => [...ls, { variety_id: "", ordered_q: "", rate_per_qtl: "" }])}>
+          <button type="button" className="btn-secondary py-1" onClick={() => setLines((ls) => [...ls, blank()])}>
             <Plus className="size-4" /> Add line
           </button>
         </div>
@@ -105,13 +127,44 @@ export function OrderForm({
                       ))}
                     </select>
                   </td>
-                  <td>
-                    <input className="input" aria-label={`Quantity line ${i + 1}`} type="number" min="0.01" step="0.01" value={l.ordered_q} onChange={(e) => update(i, { ordered_q: e.target.value })} required />
+                  <td className="min-w-[14rem]">
+                    {kind === "purchase" && (
+                      <div className="mb-1 flex gap-3 text-[12px]" role="radiogroup" aria-label={`Booked by, line ${i + 1}`}>
+                        {(["weight", "vehicle"] as const).map((by) => (
+                          <label key={by} className="flex items-center gap-1">
+                            <input type="radio" checked={l.by === by} onChange={() => update(i, { by })} className="accent-[#1f6b32]" />
+                            {by === "weight" ? "By weight" : "By vehicle"}
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                    {l.by === "vehicle" ? (
+                      <div className="grid grid-cols-[4rem_1fr] gap-1">
+                        <input className="input" aria-label={`Number of vehicles line ${i + 1}`} type="number" min="1" step="1" placeholder="No." value={l.vehicle_count} onChange={(e) => update(i, { vehicle_count: e.target.value })} required />
+                        <select className="input" aria-label={`Vehicle type line ${i + 1}`} value={l.vehicle_type} onChange={(e) => pickVehicle(i, e.target.value)} required>
+                          <option value="">Vehicle…</option>
+                          {VEHICLES.map((v) => (
+                            <option key={v.key} value={v.key}>
+                              {v.label} ({v.range})
+                            </option>
+                          ))}
+                        </select>
+                        <label className="col-span-2 flex flex-wrap items-center gap-x-1 text-[12px] text-slate-500">
+                          Estimate
+                          <input className="input w-20 py-1" aria-label={`Estimated quintals per vehicle line ${i + 1}`} type="number" min="0.01" step="0.01" value={l.q_per_vehicle} onChange={(e) => update(i, { q_per_vehicle: e.target.value })} required />
+                          <span className="whitespace-nowrap">
+                            q each = <b className="text-slate-800">{lineQ(l).toFixed(2)} q</b>
+                          </span>
+                        </label>
+                      </div>
+                    ) : (
+                      <input className="input" aria-label={`Quantity line ${i + 1}`} type="number" min="0.01" step="0.01" value={l.ordered_q} onChange={(e) => update(i, { ordered_q: e.target.value })} required />
+                    )}
                   </td>
                   <td>
                     <input className="input" aria-label={`Rate line ${i + 1}`} type="number" min="0" step="0.01" value={l.rate_per_qtl} onChange={(e) => update(i, { rate_per_qtl: e.target.value })} />
                   </td>
-                  <td className="num">{((Number(l.ordered_q) || 0) * (Number(l.rate_per_qtl) || 0)).toLocaleString("en-IN", { maximumFractionDigits: 0 })}</td>
+                  <td className="num">{(lineQ(l) * (Number(l.rate_per_qtl) || 0)).toLocaleString("en-IN", { maximumFractionDigits: 0 })}</td>
                   <td>
                     {lines.length > 1 && (
                       <button type="button" className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600" aria-label={`Remove line ${i + 1}`} onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>

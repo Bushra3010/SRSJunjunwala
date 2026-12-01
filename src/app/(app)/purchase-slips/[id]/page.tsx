@@ -13,12 +13,41 @@ import { dateTime, todayIST } from "@/lib/format";
 import { SLIP_SELECT, STATUS_TONE, rs, waPhone, type Slip, type SlipLine } from "@/lib/slips";
 import { slipLink } from "@/lib/slips-server";
 import { whatsappConfigured } from "@/lib/whatsapp";
-import { cancelSlip, enterDeduction, finalizeSlip, openWhatsApp, paySlip, rebuildSlip, saveSlip, sendSlipAuto, setKhad } from "../actions";
+import { approvePoDeduction, cancelSlip, enterDeduction, finalizeSlip, movePoDeduction, openWhatsApp, paySlip, rebuildSlip, saveSlip, sendSlipAuto, setKhad } from "../actions";
 import { SlipEditor } from "../slip-editor";
 import { ReviewNav } from "../review-nav";
 import { VoiceNotes } from "@/components/voice-notes";
 import { loadVoiceNotes } from "@/lib/qc-voice";
 import { filterQs, querySlips, readFilters } from "@/lib/slips-list";
+
+type PoDeduction = {
+  alloc_id: string;
+  po_line_id: string;
+  po_no: string;
+  rate_per_qtl: number | null;
+  kg: number;
+  po_kg: number;
+  over_kg: number;
+  vehicle_type: string | null;
+  vehicles: number;
+  vehicle_count: number | null;
+  vehicles_used: number;
+  needs_approval: boolean;
+  approved_at: string | null;
+  approved_by_name: string | null;
+};
+type PoChoice = {
+  po_line_id: string;
+  po_no: string;
+  party: string | null;
+  broker: string | null;
+  rate_per_qtl: number | null;
+  remaining_kg: number;
+  vehicle_type: string | null;
+  vehicle_count: number | null;
+  vehicles_left: number | null;
+};
+const qt = (kg: number | string) => (Number(kg) / 100).toFixed(2);
 
 export const metadata = { title: "Purchase slip · SRS Factory" };
 
@@ -95,6 +124,16 @@ export default async function SlipPage({ params, searchParams }: { params: Promi
   const here = fromList ? `/purchase-slips/${id}?${qs}` : `/purchase-slips/${id}`;
 
   const voice = await loadVoiceNotes(supabase, slip.qc_id, profile.id);
+
+  // How this truck came off its PO(s); a vehicle-PO deduction waits for the accountant.
+  const [{ data: dedRaw }, { data: choiceRaw }] = await Promise.all([
+    supabase.rpc("slip_po_deductions", { p_slip: id }),
+    canEdit ? supabase.rpc("slip_po_choices", { p_slip: id }) : Promise.resolve({ data: [] }),
+  ]);
+  const deductions = (dedRaw ?? []) as PoDeduction[];
+  // Other open PO lines this truck could be moved to (not the one(s) it is on).
+  const choices = ((choiceRaw ?? []) as PoChoice[]).filter((c) => !deductions.some((d) => d.po_line_id === c.po_line_id));
+  const waiting = deductions.some((d) => d.needs_approval && !d.approved_at);
 
   const banks = canEdit && slip.status === "final" ? ((await supabase.from("bank_accounts").select("id, name").eq("active", true).order("name")).data ?? []) : [];
 
@@ -205,34 +244,92 @@ export default async function SlipPage({ params, searchParams }: { params: Promi
               {slip.bag_status == null ? " and choose whether the bags were received or returned." : "."}
             </Note>
           )}
-          {(slip.po_split?.length ?? 0) > 0 && (
-            <Card title={slip.po_split!.length > 1 ? `Sauda · ${slip.po_split!.length} POs` : "Sauda (PO)"}>
+          {deductions.length > 0 && (
+            <Card tone={waiting ? "#c08a24" : undefined} title={deductions.length > 1 ? `PO deduction · ${deductions.length} POs` : "PO deduction"}>
               <table className="table text-[13px]">
                 <thead>
                   <tr>
                     <th>PO</th>
-                    <th className="num">Net q</th>
-                    <th className="num">Rate</th>
+                    <th className="num">Paid on</th>
+                    <th className="num">Off the PO</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {slip.po_split!.map((p, i) => (
-                    <tr key={`${p.po_no}-${i}`}>
-                      <td className="font-semibold text-ink">{p.po_no}</td>
+                  {deductions.map((d) => (
+                    <tr key={d.alloc_id}>
+                      <td>
+                        <span className="font-semibold text-ink">{d.po_no}</span>
+                        <span className="block text-[11px] text-muted">{d.rate_per_qtl == null ? "no rate" : `₹${d.rate_per_qtl}/q`}</span>
+                      </td>
                       <td className="num">
-                        {(Number(p.kg) / 100).toFixed(2)}
-                        {Number(p.over_kg) > 0 && (
+                        {qt(d.kg)} q
+                        {Number(d.over_kg) > 0 && (
                           <span className={`block text-[11px] font-bold ${slip.flagged ? "text-danger" : "text-muted"}`}>
-                            {(Number(p.over_kg) / 100).toFixed(2)} over the PO
+                            {d.vehicle_type ? "no vehicle left" : `${qt(d.over_kg)} over the PO`}
                           </span>
                         )}
                       </td>
-                      <td className="num">{p.rate == null ? "—" : `₹${p.rate}`}</td>
+                      <td className="num">
+                        {d.vehicle_type ? (
+                          <>
+                            1 {d.vehicle_type} · {qt(d.po_kg)} q
+                            <span className="block text-[11px] text-muted">
+                              {d.vehicles_used} of {d.vehicle_count} used
+                            </span>
+                          </>
+                        ) : (
+                          `${qt(d.po_kg)} q`
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-              <p className="px-4 pb-3 text-[12px] text-muted">The truck fills its POs in the order picked at the weighbridge; each part is charged at its PO&apos;s rate.</p>
+              <div className="space-y-3 px-4 pb-4 text-[12px] text-muted">
+                {deductions.some((d) => d.vehicle_type) ? (
+                  <p>Booked by vehicle: the PO goes down by one vehicle and its estimate, not the actual weight. The slip pays the actual weight at the PO&apos;s rate.</p>
+                ) : (
+                  <p>The truck fills its POs in the order picked at the weighbridge; each part is charged at its PO&apos;s rate.</p>
+                )}
+                {waiting ? (
+                  <p className="font-semibold text-amber-800">Awaiting your check: is this the right PO? The slip can be approved after this.</p>
+                ) : (
+                  deductions.some((d) => d.needs_approval && d.approved_at) && (
+                    <p className="text-[#14632f]">
+                      PO deduction approved{deductions.find((d) => d.approved_by_name)?.approved_by_name ? ` by ${deductions.find((d) => d.approved_by_name)!.approved_by_name}` : ""}.
+                    </p>
+                  )
+                )}
+                {canEdit && waiting && slip.status !== "cancelled" && (
+                  <form action={approvePoDeduction}>
+                    <input type="hidden" name="id" value={id} />
+                    <input type="hidden" name="here" value={here} />
+                    <button className="btn-primary w-full">Approve PO deduction</button>
+                  </form>
+                )}
+                {canEdit && (slip.status === "draft" || slip.status === "final") && choices.length > 0 && (
+                  <details>
+                    <summary className="cursor-pointer font-semibold text-accent">Wrong PO? Move this truck to another PO</summary>
+                    <form action={movePoDeduction} className="mt-2 space-y-2">
+                      <input type="hidden" name="id" value={id} />
+                      <input type="hidden" name="here" value={here} />
+                      <select name="po_line_id" className="input" required defaultValue="">
+                        <option value="" disabled>
+                          Choose the PO…
+                        </option>
+                        {choices.map((c) => (
+                          <option key={c.po_line_id} value={c.po_line_id}>
+                            {c.po_no} · {c.broker ?? "no broker"} · {c.party ?? "party not known"} · ₹{c.rate_per_qtl ?? "—"} ·{" "}
+                            {c.vehicle_type ? `${c.vehicles_left} of ${c.vehicle_count} ${c.vehicle_type} left` : `${qt(c.remaining_kg)} q left`}
+                          </option>
+                        ))}
+                      </select>
+                      <button className="btn-secondary w-full">Move to this PO</button>
+                      <p>The rate and amount follow the new PO; the deduction then waits for your approval again if it is a vehicle PO.</p>
+                    </form>
+                  </details>
+                )}
+              </div>
             </Card>
           )}
           {voice.length > 0 && <VoiceNotes qcId={slip.qc_id} notes={voice} canRecord={false} title={`Voice note from QC (${voice.length})`} />}
@@ -245,7 +342,8 @@ export default async function SlipPage({ params, searchParams }: { params: Promi
                 <p className="text-[13px] text-muted">
                   Check the figures, then approve. The slip moves to Final (to pay). It can still be edited (Edit slip); changes are kept as revisions.
                 </p>
-                <button className="btn-primary w-full">
+                {waiting && <p className="text-[13px] font-semibold text-amber-800">Approve the PO deduction above first.</p>}
+                <button className="btn-primary w-full" disabled={waiting}>
                   Approve · ₹{rs(slip.net_payable)}
                   {nextUrl ? " · next slip" : ""}
                 </button>

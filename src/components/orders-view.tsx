@@ -261,7 +261,15 @@ async function OrderDetail({ kind, id, canEdit }: { kind: Kind; id: string; canE
                 return (
                   <tr key={String(l[c.lineFk])}>
                     <td>{l.line_no}</td>
-                    <td>{vName(l.variety_id)}</td>
+                    <td>
+                      {vName(l.variety_id)}
+                      {l.vehicle_type ? (
+                        <span className="block text-xs text-slate-500">
+                          By vehicle: {String(l.vehicle_count)} {String(l.vehicle_type)} × {num(l.kg_per_vehicle)} · {Number(l.vehicles_used)} used
+                          {Number(l.awaiting_approval) > 0 && <b className="text-amber-700"> · {Number(l.awaiting_approval)} awaiting accountant</b>}
+                        </span>
+                      ) : null}
+                    </td>
                     <td className="num">{num(l.ordered_kg)}</td>
                     <td className="num">{num(l[c.doneCol])}</td>
                     {kind === "purchase" && <td className="num">{num(l.rejected_kg)}</td>}

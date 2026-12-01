@@ -21,6 +21,8 @@ export type SlipRow = {
   payable: number;
   rate_missing: boolean;
   status: "draft" | "final" | "paid" | "cancelled";
+  /** The truck came off a vehicle PO and the accountant has not approved that yet. */
+  po_check: boolean;
   /** Why the slip is flagged for the accountant (over the PO), or null. */
   flag: string | null;
   pending: string[];
@@ -153,6 +155,7 @@ export function SlipTable({
                 <td className="num font-semibold text-ink">{r.rate_missing ? <span className="text-[12px] font-bold text-danger">Rate missing</span> : inr(r.payable)}</td>
                 <td>
                   <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold capitalize ${TONE[r.status]}`}>{r.status}</span>
+                  {r.po_check && <span className="ml-1 rounded-full bg-[#fff4d6] px-2 py-0.5 text-[11px] font-bold text-[#7a5408]">PO check</span>}
                   {r.flag && (
                     <span title={r.flag} className="ml-1 rounded-full bg-[#fdecec] px-2 py-0.5 text-[11px] font-bold text-[#a11a1a]">
                       Flagged: over PO

@@ -12,6 +12,10 @@ export type SaudaLine = {
   variety: string;
   ordered_kg: number;
   remaining_kg: number | null;
+  /** Set when the sauda is booked as vehicles: each truck takes one vehicle off it. */
+  vehicle_type: string | null;
+  vehicle_count: number | null;
+  vehicles_left: number | null;
 };
 type Opt = { id: string; name: string };
 
@@ -160,10 +164,17 @@ export function AssignForm({
                       {l.party ?? "Party not known yet"} · {l.variety}
                     </span>
                   </span>
-                  <span className="text-right text-[12px] tabular-nums text-muted">
-                    Left <b className={Number(l.remaining_kg ?? 0) <= 0 ? "text-danger" : "text-ink"}>{q(l.remaining_kg)}</b>
-                    <span className="block">of {q(l.ordered_kg)}</span>
-                  </span>
+                  {l.vehicle_type ? (
+                    <span className="text-right text-[12px] tabular-nums text-muted">
+                      Left <b className={Number(l.vehicles_left ?? 0) <= 0 ? "text-danger" : "text-ink"}>{l.vehicles_left ?? 0}</b> of {l.vehicle_count}
+                      <span className="block capitalize">{l.vehicle_type}</span>
+                    </span>
+                  ) : (
+                    <span className="text-right text-[12px] tabular-nums text-muted">
+                      Left <b className={Number(l.remaining_kg ?? 0) <= 0 ? "text-danger" : "text-ink"}>{q(l.remaining_kg)}</b>
+                      <span className="block">of {q(l.ordered_kg)}</span>
+                    </span>
+                  )}
                 </label>
               );
             })}
@@ -180,7 +191,9 @@ export function AssignForm({
                   .
                 </p>
                 <p className="mt-1 text-[12px] text-muted">
-                  Up to {q(allowanceKg)} over the last PO is charged at the same rate. More than that, the slip goes to accounts flagged.
+                  {chosen[0]?.vehicle_type
+                    ? `${chosen[0].order_no} is booked by ${chosen[0].vehicle_type}: this truck takes one ${chosen[0].vehicle_type} off it, whatever it weighs; the accountant approves it.`
+                    : `Up to ${q(allowanceKg)} over the last PO is charged at the same rate. More than that, the slip goes to accounts flagged.`}
                 </p>
               </div>
             )}

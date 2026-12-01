@@ -11,7 +11,7 @@ export type SlipFilters = {
   location: string;
 };
 
-const TABS = ["pending", "flagged", "draft", "final", "paid", "cancelled"];
+const TABS = ["pending", "pocheck", "flagged", "draft", "final", "paid", "cancelled"];
 const isDate = (s: string | undefined) => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s);
 
 export function readFilters(sp: Record<string, string | undefined>): SlipFilters {
@@ -44,6 +44,11 @@ export function filterQs(f: SlipFilters, patch: Partial<SlipFilters> = {}) {
 export async function querySlips<T>(supabase: SupabaseClient, f: SlipFilters, select: string, limit = 500): Promise<T[]> {
   let query = supabase.from("purchase_slips").select(select).order("slip_date", { ascending: false }).order("rst", { ascending: true }).limit(limit);
   if (f.tab === "pending") query = query.eq("status", "draft");
+  // Trucks on a vehicle PO whose PO deduction waits for the accountant.
+  else if (f.tab === "pocheck") {
+    const { data: ids } = await supabase.rpc("slips_awaiting_po_check");
+    query = query.in("qc_id", ((ids ?? []) as string[]).length ? (ids as string[]) : ["00000000-0000-0000-0000-000000000000"]).neq("status", "cancelled");
+  }
   // Over the PO by more than the allowance, still to be approved or paid.
   else if (f.tab === "flagged") query = query.eq("flagged", true).in("status", ["draft", "final"]);
   else if (f.tab !== "all") query = query.eq("status", f.tab);

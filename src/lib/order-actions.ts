@@ -13,6 +13,10 @@ const Line = z.object({
   rate_per_qtl: z
     .union([z.literal(""), z.coerce.number().min(0)])
     .transform((v) => (v === "" ? null : v)),
+  // Booked as vehicles ("3 trali"): the database sets ordered_kg = count x kg_per_vehicle.
+  vehicle_type: z.enum(["pickup", "trali", "trala", "truck"], { error: "choose the vehicle" }).optional(),
+  vehicle_count: z.coerce.number().int({ error: "vehicles must be a whole number" }).positive({ error: "number of vehicles must be more than 0" }).optional(),
+  kg_per_vehicle: z.coerce.number().positive({ error: "the estimate per vehicle must be more than 0" }).optional(),
 });
 
 async function createOrder(kind: "purchase" | "sales", fd: FormData) {

@@ -67,6 +67,9 @@ export default async function SlipsPage({ searchParams }: { searchParams: Promis
   const href = (t: string) => `/purchase-slips?${filterQs(f, { tab: t })}`;
   const listUrl = `/purchase-slips?${filterQs(f)}`;
   const today = todayIST();
+  // Slips whose vehicle-PO deduction waits for the accountant.
+  const { data: poCheckIds } = await supabase.rpc("slips_awaiting_po_check");
+  const poCheck = new Set((poCheckIds ?? []) as string[]);
   const tableRows: SlipRow[] = rows.map((r) => ({
     id: r.id,
     slip_no: r.slip_no,
@@ -83,6 +86,7 @@ export default async function SlipsPage({ searchParams }: { searchParams: Promis
     payable: Number(r.net_payable ?? 0),
     rate_missing: r.rate_per_qtl == null,
     status: r.status,
+    po_check: poCheck.has(r.qc_id) && r.status !== "cancelled",
     flag: r.flagged && (r.status === "draft" || r.status === "final") ? r.flag_reason ?? "Over the PO" : null,
     pending: r.purchase_slip_lines.filter((l) => l.pending).map((l) => l.label),
   }));
@@ -105,6 +109,7 @@ export default async function SlipsPage({ searchParams }: { searchParams: Promis
           tabs={[
             { key: "all", label: "All", href: href("all") },
             { key: "pending", label: "Khad pending", href: href("pending") },
+            { key: "pocheck", label: "PO check", href: href("pocheck") },
             { key: "flagged", label: "Flagged", href: href("flagged") },
             { key: "draft", label: "Draft", href: href("draft") },
             { key: "final", label: "Final (to pay)", href: href("final") },
