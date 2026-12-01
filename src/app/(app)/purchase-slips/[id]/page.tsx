@@ -16,6 +16,8 @@ import { whatsappConfigured } from "@/lib/whatsapp";
 import { cancelSlip, enterDeduction, finalizeSlip, openWhatsApp, paySlip, rebuildSlip, saveSlip, sendSlipAuto, setKhad } from "../actions";
 import { SlipEditor } from "../slip-editor";
 import { ReviewNav } from "../review-nav";
+import { VoiceNotes } from "@/components/voice-notes";
+import { loadVoiceNotes } from "@/lib/qc-voice";
 import { filterQs, querySlips, readFilters } from "@/lib/slips-list";
 
 export const metadata = { title: "Purchase slip · SRS Factory" };
@@ -91,6 +93,8 @@ export default async function SlipPage({ params, searchParams }: { params: Promi
   const prevUrl = at >= 0 ? go(at - 1) : null;
   const nextUrl = at >= 0 ? go(at + 1) : null;
   const here = fromList ? `/purchase-slips/${id}?${qs}` : `/purchase-slips/${id}`;
+
+  const voice = await loadVoiceNotes(supabase, slip.qc_id, profile.id);
 
   const banks = canEdit && slip.status === "final" ? ((await supabase.from("bank_accounts").select("id, name").eq("active", true).order("name")).data ?? []) : [];
 
@@ -188,6 +192,7 @@ export default async function SlipPage({ params, searchParams }: { params: Promi
               {slip.bag_status == null ? " and choose whether the bags were received or returned." : "."}
             </Note>
           )}
+          {voice.length > 0 && <VoiceNotes qcId={slip.qc_id} notes={voice} canRecord={false} title={`Voice note from QC (${voice.length})`} />}
           {canEdit && slip.status === "draft" && slip.rate_per_qtl != null && (
             <Card title="Approve">
               <form action={finalizeSlip} className="space-y-3 p-4">

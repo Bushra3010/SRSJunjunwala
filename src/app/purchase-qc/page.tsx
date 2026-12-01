@@ -3,6 +3,8 @@ import Link from "next/link";
 import { ArrowLeft, House, Search, Truck } from "lucide-react";
 import { Flash } from "@/components/ui";
 import { hasRole, requireModule } from "@/lib/auth";
+import { loadVoiceNotes } from "@/lib/qc-voice";
+import { VoiceNotes } from "@/components/voice-notes";
 import { loadMoistureParams } from "@/lib/slips-server";
 import { Clock, OnlineStatus } from "@/app/floor/floor-client";
 import { openPurchaseQc, savePurchaseQc } from "./actions";
@@ -180,6 +182,9 @@ export default async function PurchaseQcPage({ searchParams }: { searchParams: P
                   ? "This entry is posted and can no longer be changed here. If something is wrong, the QC head can reverse it."
                   : "This entry is sent for posting. If something is wrong, the QC head can return it to you."}
             </p>
+          )}
+          {hasRole(profile, ["admin", "qc_unloading", "qc_head"]) && (
+            <VoiceNotes qcId={qc.id} notes={await loadVoiceNotes(supabase, qc.id, profile.id)} canRecord />
           )}
         </div>
       );

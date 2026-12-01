@@ -1433,6 +1433,25 @@ async function main() {
     await expectError("only weighbridge staff can add a party this way", users.foreman, (tx) => tx.query("select public.weighbridge_party('X (test)')"), /PERMISSION_DENIED/);
   }
 
+  console.log("\nVoice notes on purchase QC");
+  {
+    const qc = await one(db, "select id from public.qc_inbound order by created_at desc limit 1");
+    const ins = (who, path) => as(who, (tx) => one(tx,
+      "insert into public.qc_voice_notes (qc_id, storage_path, mime_type, size_bytes, duration_s, by_name) values ($1, $2, 'audio/webm', 1200, 4.5, 'QC') returning id", [qc.id, path]));
+    const n = await ins(users.qc_unloading, `${qc.id}/a.webm`);
+    check("the purchase QC man can save a voice note", !!n?.id);
+    await expectError("a foreman cannot save a voice note", users.foreman, (tx) =>
+      tx.query("insert into public.qc_voice_notes (qc_id, storage_path, mime_type, size_bytes) values ($1, $2, 'audio/webm', 10)", [qc.id, `${qc.id}/b.webm`]), /row-level security|policy/);
+    const heard = async (who) => (await as(who, (tx) => all(tx, "select id from public.qc_voice_notes where id = $1", [n.id]))).length === 1;
+    check("the accountant can hear it on the slip", await heard(users.accountant));
+    check("the QC head can hear it", await heard(users.qc_head));
+    check("a foreman cannot hear it", !(await heard(users.foreman)));
+    const del = await as(users.accountant, (tx) => all(tx, "delete from public.qc_voice_notes where id = $1 returning id", [n.id]));
+    check("someone else cannot remove the note", del.length === 0);
+    const own = await as(users.qc_unloading, (tx) => all(tx, "delete from public.qc_voice_notes where id = $1 returning id", [n.id]));
+    check("the person who recorded it can remove it", own.length === 1);
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 }
