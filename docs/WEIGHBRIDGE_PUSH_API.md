@@ -95,7 +95,7 @@ Every endpoint returns tickets like this:
 | `gross_kg` or `tare_kg` | number | one of them | The first weight. Or send `first_weight_kg`: it is taken as gross for `inbound`, tare for `outbound` |
 | `ticket_ref` | string | recommended | **Your** ticket / record number. Makes retries safe and lets you use it as `{id}` later |
 | `vehicle_type` | string | no | e.g. `Truck`, `Tractor trolley` |
-| `weighed_at` | date-time | no | When the weight was taken. Default: now |
+| `weighed_at` | date-time | no | When the weight was taken. Default: now. If it is more than 5 minutes ahead of India time (PC clock fast or wrong time zone), the ticket is still created with the time the ERP received it, and the reply carries a `warning`. |
 | `unit` | string | no | `kg` (default), `quintal`, `tonne` |
 
 ```bash

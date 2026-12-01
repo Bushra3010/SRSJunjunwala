@@ -47,7 +47,12 @@ function service(): SupabaseClient | null {
 const STATUS: Record<string, number> = { UNAUTHORISED: 401, VALIDATION: 422, NOT_FOUND: 404, CONFLICT: 409 };
 
 /** Call a wb_api_* function and turn its result or error into a response. */
-export async function call(fn: string, args: Record<string, unknown>, okStatus: (data: Record<string, unknown>) => number = () => 200) {
+export async function call(
+  fn: string,
+  args: Record<string, unknown>,
+  okStatus: (data: Record<string, unknown>) => number = () => 200,
+  extra: Record<string, unknown> = {},
+) {
   const db = service();
   if (!db) return fail(503, "NOT_CONFIGURED", "The server is missing its database credentials");
   const { data, error } = await db.rpc(fn, args);
@@ -57,7 +62,7 @@ export async function call(fn: string, args: Record<string, unknown>, okStatus: 
     return fail(500, "SERVER_ERROR", "The request could not be saved. Try again; if it keeps failing, tell the ERP team.");
   }
   const body = (data ?? {}) as Record<string, unknown>;
-  return json({ ok: true, ...body }, okStatus(body));
+  return json({ ok: true, ...body, ...extra }, okStatus(body));
 }
 
 /** Parse a JSON object body, or a 400 response. */
