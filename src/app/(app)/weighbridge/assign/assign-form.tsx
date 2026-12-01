@@ -34,6 +34,7 @@ export function AssignForm({
   brokers,
   varieties,
   lines,
+  parties,
   initial,
   action,
 }: {
@@ -42,13 +43,15 @@ export function AssignForm({
   brokers: Opt[];
   varieties: Opt[];
   lines: SaudaLine[];
-  initial: { broker_id: string; variety_id: string; po_line_id: string };
+  parties: string[];
+  initial: { broker_id: string; variety_id: string; po_line_id: string; party: string };
   action: (fd: FormData) => Promise<void>;
 }) {
   // "" = not chosen yet, "none" = no broker (no brokerage on the slip).
   const [broker, setBroker] = useState(initial.broker_id || (initial.po_line_id ? "none" : ""));
   const [variety, setVariety] = useState(initial.variety_id);
   const [lineId, setLineId] = useState(initial.po_line_id);
+  const [party, setParty] = useState(initial.party);
 
   const matches = useMemo(
     () =>
@@ -138,6 +141,40 @@ export function AssignForm({
           </div>
         )}
       </fieldset>
+
+      {chosen && (
+        <div>
+          <label className="label" htmlFor="party_name">
+            5. Party <span className="font-normal text-muted">(optional)</span>
+          </label>
+          {chosen.party ? (
+            <p className="mt-1 rounded-lg bg-canvas p-3 text-[13px] text-ink">
+              <b>{chosen.party}</b> <span className="text-muted">— the party on this PO</span>
+            </p>
+          ) : (
+            <>
+              <input
+                id="party_name"
+                name="party_name"
+                list="party-names"
+                value={party}
+                onChange={(e) => setParty(e.target.value)}
+                placeholder="Type the party of this truck, or leave empty"
+                autoComplete="off"
+                className="input mt-1 min-h-11"
+              />
+              <datalist id="party-names">
+                {parties.map((n) => (
+                  <option key={n} value={n} />
+                ))}
+              </datalist>
+              <p className="mt-1 text-[12px] text-muted">
+                One PO can have trucks from different parties. A new name is added to the party list. It can also be filled in later on the slip.
+              </p>
+            </>
+          )}
+        </div>
+      )}
 
       <Submit disabled={!chosen} />
     </form>

@@ -40,7 +40,7 @@ export default async function AssignSaudaPage({ searchParams }: { searchParams: 
   if (!hasRole(profile, TICKET_CAPTURERS)) redirect("/weighbridge");
 
   const since = new Date(Date.now() - 30 * 86400_000).toISOString();
-  const [{ data: trucks }, { data: saudas }, { data: brokers }, { data: varieties }] = await Promise.all([
+  const [{ data: trucks }, { data: saudas }, { data: brokers }, { data: varieties }, { data: parties }] = await Promise.all([
     supabase
       .from("weighbridge_tickets")
       .select("id, pid, rst, vehicle_no, vehicle_type, gross_kg, tare_kg, weighed_at, status, broker_id, po_line_id, capture_method, parties(name), brokers(name), weighbridge_devices(name)")
@@ -52,6 +52,7 @@ export default async function AssignSaudaPage({ searchParams }: { searchParams: 
     supabase.rpc("weighbridge_open_saudas", { p_direction: "inbound" }),
     supabase.from("brokers").select("id, name").eq("active", true).order("name"),
     supabase.from("varieties").select("id, name").eq("active", true).order("name"),
+    supabase.from("parties").select("name").eq("active", true).in("kind", ["supplier", "both"]).order("name"),
   ]);
   const rows = (trucks ?? []) as unknown as Row[];
   const lines = (saudas ?? []) as SaudaLine[];
@@ -137,7 +138,13 @@ export default async function AssignSaudaPage({ searchParams }: { searchParams: 
                 brokers={brokers ?? []}
                 varieties={varieties ?? []}
                 lines={lines}
-                initial={{ broker_id: sel.broker_id ?? "", variety_id: current?.variety_id ?? "", po_line_id: current?.line_id ?? "" }}
+                parties={(parties ?? []).map((p) => p.name)}
+                initial={{
+                  broker_id: sel.broker_id ?? "",
+                  variety_id: current?.variety_id ?? "",
+                  po_line_id: current?.line_id ?? "",
+                  party: current && !current.party ? (sel.parties?.name ?? "") : "",
+                }}
                 action={assignSauda}
               />
             </div>

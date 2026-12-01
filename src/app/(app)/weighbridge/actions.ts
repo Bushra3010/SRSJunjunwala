@@ -140,14 +140,24 @@ export async function assignSauda(fd: FormData) {
   const poLine = optStr(fd, "po_line_id");
   if (!poLine) back(here, { error: "Choose the PO" });
   const supabase = await createClient();
+  // Party is optional: typed by the operator when the PO has none (reused if already in the masters).
+  let party: string | null = null;
+  const partyName = optStr(fd, "party_name");
+  if (partyName) {
+    const { data, error: pErr } = await supabase.rpc("weighbridge_party", { p_name: partyName });
+    if (pErr) back(here, { error: pErr });
+    party = (data as string | null) ?? null;
+  }
   const { error } = await supabase.rpc("set_ticket_parties", {
     p_ticket: ticket,
-    p_party: null,
+    p_party: party,
     p_broker: optStr(fd, "broker_id"),
     p_po_line: poLine,
   });
   if (error) back(here, { error });
   revalidatePath("/weighbridge");
   revalidatePath("/purchase-qc");
-  back("/weighbridge/assign", { notice: `RST ${str(fd, "rst")} is on ${str(fd, "po_no")}. It goes to QC next.` });
+  back("/weighbridge/assign", {
+    notice: `RST ${str(fd, "rst")} is on ${str(fd, "po_no")}${partyName ? ` · party ${partyName}` : ""}. It goes to QC next.`,
+  });
 }

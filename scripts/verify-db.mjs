@@ -1407,6 +1407,32 @@ async function main() {
     check("a reversed QC cancels its open labour entry", gone.status === "cancelled", gone.status);
   }
 
+  console.log("\nOne sauda, trucks from different parties (party typed at the weighbridge)");
+  {
+    const v = (await one(db, "select id from public.varieties order by name limit 1")).id;
+    const line = await as(users.commercial, async (tx) => {
+      const p = await one(tx, "insert into public.purchase_orders (plant_id) values ($1) returning id", [PLANT]);
+      return (await one(tx, "insert into public.po_lines (po_id, line_no, variety_id, ordered_kg, rate_per_qtl) values ($1, 1, $2, 50000, 2100) returning id", [p.id, v])).id;
+    });
+    const mk = (rst) => as(users.weighbridge_operator, (tx) =>
+      one(tx, `insert into public.weighbridge_tickets (plant_id, rst, vehicle_no, direction, gross_kg, tare_kg, weighed_at)
+               values ($1, $2, $3, 'inbound', 20000, 8000, now() - interval '1 hour') returning id`, [PLANT, rst, `UP 32 MP ${rst}`]));
+    const t1 = await mk(7701);
+    const t2 = await mk(7702);
+    const pid = (name) => as(users.weighbridge_operator, (tx) => one(tx, "select public.weighbridge_party($1) as id", [name])).then((r) => r.id);
+    const ramu = await pid("Ramu  Kisan (test)");
+    check("a new party name typed at the weighbridge is added as a supplier",
+      !!ramu && (await one(db, "select kind, name from public.parties where id = $1", [ramu])).kind === "supplier");
+    check("the same name again (other case and spaces) reuses the party", (await pid(" ramu kisan (TEST) ")) === ramu);
+    check("an empty party name gives no party", (await pid("   ")) === null);
+    const shyam = await pid("Shyam Traders (test)");
+    await as(users.weighbridge_operator, (tx) => tx.query("select public.set_ticket_parties($1, $2, null, $3)", [t1.id, ramu, line]));
+    await as(users.weighbridge_operator, (tx) => tx.query("select public.set_ticket_parties($1, $2, null, $3)", [t2.id, shyam, line]));
+    const rows = await all(db, "select party_id from public.weighbridge_tickets where po_line_id = $1 order by rst", [line]);
+    check("two trucks on the same PO keep their own parties", rows.length === 2 && rows[0].party_id === ramu && rows[1].party_id === shyam);
+    await expectError("only weighbridge staff can add a party this way", users.foreman, (tx) => tx.query("select public.weighbridge_party('X (test)')"), /PERMISSION_DENIED/);
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 }
