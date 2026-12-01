@@ -83,6 +83,7 @@ export default async function SlipsPage({ searchParams }: { searchParams: Promis
     payable: Number(r.net_payable ?? 0),
     rate_missing: r.rate_per_qtl == null,
     status: r.status,
+    flag: r.flagged && (r.status === "draft" || r.status === "final") ? r.flag_reason ?? "Over the PO" : null,
     pending: r.purchase_slip_lines.filter((l) => l.pending).map((l) => l.label),
   }));
 
@@ -104,6 +105,7 @@ export default async function SlipsPage({ searchParams }: { searchParams: Promis
           tabs={[
             { key: "all", label: "All", href: href("all") },
             { key: "pending", label: "Khad pending", href: href("pending") },
+            { key: "flagged", label: "Flagged", href: href("flagged") },
             { key: "draft", label: "Draft", href: href("draft") },
             { key: "final", label: "Final (to pay)", href: href("final") },
             { key: "paid", label: "Paid", href: href("paid") },

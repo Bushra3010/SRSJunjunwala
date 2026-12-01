@@ -123,6 +123,19 @@ export default async function SlipPage({ params, searchParams }: { params: Promi
         <Flash error={sp.error} notice={sp.notice} />
       </div>
       {fromList && at >= 0 && <ReviewNav prev={prevUrl} next={nextUrl} list={`/purchase-slips?${qs}`} pos={at + 1} total={order.length} />}
+      {slip.flagged && (slip.status === "draft" || slip.status === "final") && (
+        <div role="alert" className="no-print mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-[13px] text-red-900">
+          <b>Flagged: over the PO.</b> {slip.flag_reason}
+          {canEdit && (
+            <>
+              {" "}
+              <Link href={`/purchase-slips/${id}?edit=1`} className="font-semibold underline">
+                Edit the rate
+              </Link>
+            </>
+          )}
+        </div>
+      )}
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
         <div className="card overflow-hidden">
@@ -191,6 +204,36 @@ export default async function SlipPage({ params, searchParams }: { params: Promi
               )}
               {slip.bag_status == null ? " and choose whether the bags were received or returned." : "."}
             </Note>
+          )}
+          {(slip.po_split?.length ?? 0) > 0 && (
+            <Card title={slip.po_split!.length > 1 ? `Sauda · ${slip.po_split!.length} POs` : "Sauda (PO)"}>
+              <table className="table text-[13px]">
+                <thead>
+                  <tr>
+                    <th>PO</th>
+                    <th className="num">Net q</th>
+                    <th className="num">Rate</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {slip.po_split!.map((p, i) => (
+                    <tr key={`${p.po_no}-${i}`}>
+                      <td className="font-semibold text-ink">{p.po_no}</td>
+                      <td className="num">
+                        {(Number(p.kg) / 100).toFixed(2)}
+                        {Number(p.over_kg) > 0 && (
+                          <span className={`block text-[11px] font-bold ${slip.flagged ? "text-danger" : "text-muted"}`}>
+                            {(Number(p.over_kg) / 100).toFixed(2)} over the PO
+                          </span>
+                        )}
+                      </td>
+                      <td className="num">{p.rate == null ? "—" : `₹${p.rate}`}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="px-4 pb-3 text-[12px] text-muted">The truck fills its POs in the order picked at the weighbridge; each part is charged at its PO&apos;s rate.</p>
+            </Card>
           )}
           {voice.length > 0 && <VoiceNotes qcId={slip.qc_id} notes={voice} canRecord={false} title={`Voice note from QC (${voice.length})`} />}
           {canEdit && slip.status === "draft" && slip.rate_per_qtl != null && (

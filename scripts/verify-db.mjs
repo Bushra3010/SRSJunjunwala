@@ -1534,6 +1534,101 @@ async function main() {
     await expectError("a foreman cannot open the unloading dashboard", users.foreman, (tx) => tx.query("select public.unloading_dashboard()"), /PERMISSION_DENIED/);
   }
 
+  console.log("\nSeveral POs for one truck; 10 q allowance over the PO, more flags the slip");
+  {
+    const v = (await one(db, "select id from public.varieties where code = 'HYB'")).id;
+    const v2 = (await one(db, "select id from public.varieties where code <> 'HYB' order by code limit 1")).id;
+    const loc = (await one(db, "select id from public.locations where code = 'SFDJ'")).id;
+    const ann = (await one(db, "select id from public.parties where name = 'Annapurna Trading Co'")).id;
+    const kav = (await one(db, "select id from public.parties where name = 'Kaveri Agro'")).id;
+    const mkPo = (party, kg, rate, variety = v) => as(users.commercial, async (tx) => {
+      const p = await one(tx, "insert into public.purchase_orders (plant_id, supplier_id) values ($1, $2) returning id, po_no", [PLANT, party]);
+      const l = await one(tx, "insert into public.po_lines (po_id, line_no, variety_id, ordered_kg, rate_per_qtl) values ($1, 1, $2, $3, $4) returning id", [p.id, variety, kg, rate]);
+      return { id: l.id, po: p.id, no: p.po_no };
+    });
+    let rst = 88800;
+    const truck = async (netKg, lines) => {
+      rst += 1;
+      const tk = await as(users.weighbridge_operator, (tx) =>
+        one(tx, `insert into public.weighbridge_tickets (plant_id, rst, vehicle_no, direction, gross_kg, tare_kg, weighed_at)
+                 values ($1, $2, $3, 'inbound', $4, 8000, now() - interval '1 hour') returning id`, [PLANT, rst, `UP 32 MP ${rst}`, netKg + 8000]));
+      await as(users.weighbridge_operator, (tx) => tx.query("select public.set_ticket_saudas($1, null, null, $2::uuid[])", [tk.id, lines]));
+      const t = await one(db, "select po_line_id, po_line_ids from public.weighbridge_tickets where id = $1", [tk.id]);
+      const qid = (await as(users.qc_unloading, (tx) => one(tx, "select public.start_qc_inbound($1) as id", [tk.id]))).id;
+      await as(users.qc_unloading, async (tx) => {
+        await tx.query("update public.qc_inbound set location_id = $2, bag_status = 'received' where id = $1", [qid, loc]);
+        await tx.query("insert into public.qc_inbound_lines (qc_id, line_no, variety_id, po_line_id, moisture_pct, sacks_received) values ($1, 1, $2, $3, 15, 200)", [qid, v, t.po_line_id]);
+        await tx.query("select public.submit_qc_inbound($1)", [qid]);
+      });
+      await as(users.qc_head, (tx) => tx.query("select public.post_qc_inbound($1)", [qid]));
+      const alloc = await all(db, "select po_line_id, kg::numeric, over_kg::numeric from public.qc_inbound_po_alloc where qc_id = $1 order by seq", [qid]);
+      const slip = await one(db, "select * from public.purchase_slips where qc_id = $1", [qid]);
+      return { tk, t, qid, alloc: alloc.map((a) => ({ line: a.po_line_id, kg: Number(a.kg), over: Number(a.over_kg) })), slip };
+    };
+    const left = async (line) => Number((await one(db, "select remaining_kg from public.po_line_balances where po_line_id = $1", [line])).remaining_kg);
+
+    // The client's example: PO-1 has 100 q, the truck is 130 q; 30 q goes to PO-2.
+    const a = await mkPo(ann, 10000, 2200);
+    const b = await mkPo(ann, 10000, 2300);
+    const t1 = await truck(13000, [a.id, b.id]);
+    check("the weighbridge keeps both POs in order (first one is the ticket's PO)", t1.t.po_line_id === a.id && t1.t.po_line_ids.length === 2 && t1.t.po_line_ids[1] === b.id);
+    check("130 q truck: 100 q from PO-1, 30 q from PO-2, nothing over",
+      t1.alloc.length === 2 && t1.alloc[0].line === a.id && t1.alloc[0].kg === 10000 && t1.alloc[1].line === b.id && t1.alloc[1].kg === 3000 && t1.alloc[1].over === 0, JSON.stringify(t1.alloc));
+    check("PO balances: PO-1 0 q left, PO-2 70 q left", (await left(a.id)) === 0 && (await left(b.id)) === 7000);
+    check("slip: each part at its PO's rate (100 q × 2200 + 30 q × 2300 = ₹2,89,000), blended ₹2,223.08/q",
+      Number(t1.slip.amount) === 289000 && Number(t1.slip.rate_per_qtl) === 2223.08 && t1.slip.flagged === false, JSON.stringify({ a: t1.slip.amount, r: t1.slip.rate_per_qtl }));
+    check("the slip keeps the split by PO", t1.slip.po_split?.length === 2 && t1.slip.po_split[0].po_no === a.no && Number(t1.slip.po_split[1].kg) === 3000 && Number(t1.slip.po_split[1].rate) === 2300, JSON.stringify(t1.slip.po_split));
+
+    // The next truck on PO-2 goes exactly 10 q over: within the allowance.
+    const t2 = await truck(8000, [b.id]);
+    check("80 q on PO-2 with 70 q left: 10 q over, same rate, not flagged",
+      t2.alloc.length === 1 && t2.alloc[0].kg === 8000 && t2.alloc[0].over === 1000 && Number(t2.slip.rate_per_qtl) === 2300 && t2.slip.flagged === false && Number(t2.slip.amount) === 184000,
+      JSON.stringify({ alloc: t2.alloc, f: t2.slip.flagged }));
+    check("PO-2 shows 10 q over (−10 q left)", (await left(b.id)) === -1000);
+
+    // More than the allowance: flagged for the accountant with the reason.
+    const c = await mkPo(ann, 10000, 2500);
+    const t3 = await truck(13000, [c.id]);
+    check("130 q on one PO of 100 q: 30 q over → slip flagged", t3.slip.flagged === true && t3.alloc[0].over === 3000, JSON.stringify(t3.alloc));
+    check("the flag says how much over, the allowance and the rate used",
+      /30\.00 q over the PO balance \(allowance 10\.00 q\)/.test(t3.slip.flag_reason ?? "") && t3.slip.flag_reason.includes(c.no) && t3.slip.flag_reason.includes("2500"), t3.slip.flag_reason);
+    check("a flagged slip is still built at the last PO's rate", Number(t3.slip.rate_per_qtl) === 2500 && Number(t3.slip.amount) === 325000);
+
+    // A PO that is already full is skipped and the next one takes the truck.
+    const d = await mkPo(ann, 5000, 2600);
+    const t4 = await truck(4000, [c.id, d.id]);
+    check("a full PO first in the list takes nothing; the next PO takes the truck",
+      t4.alloc.length === 1 && t4.alloc[0].line === d.id && t4.alloc[0].kg === 4000 && t4.slip.flagged === false && Number(t4.slip.rate_per_qtl) === 2600, JSON.stringify(t4.alloc));
+
+    // The allowance is a setting.
+    await one(db, "update public.calc_settings set value = 0 where key = 'po_over_allowance_kg' returning key");
+    const e = await mkPo(ann, 5000, 2000);
+    const t5 = await truck(5100, [e.id]);
+    check("allowance set to 0: even 1 q over is flagged", t5.slip.flagged === true);
+    await one(db, "update public.calc_settings set value = 1000 where key = 'po_over_allowance_kg' returning key");
+
+    // Refusals at the weighbridge.
+    const tk = await as(users.weighbridge_operator, (tx) =>
+      one(tx, `insert into public.weighbridge_tickets (plant_id, rst, vehicle_no, direction, gross_kg, weighed_at)
+               values ($1, 88899, 'UP 32 MP 88899', 'inbound', 20000, now()) returning id`, [PLANT]));
+    const f1 = await mkPo(ann, 10000, 2200);
+    const f2 = await mkPo(kav, 10000, 2200);
+    const f3 = await mkPo(ann, 10000, 2200, v2);
+    await expectError("two POs of different parties are refused", users.weighbridge_operator,
+      (tx) => tx.query("select public.set_ticket_saudas($1, null, null, $2::uuid[])", [tk.id, [f1.id, f2.id]]), /another party than the first PO/);
+    await expectError("two POs of different varieties are refused", users.weighbridge_operator,
+      (tx) => tx.query("select public.set_ticket_saudas($1, null, null, $2::uuid[])", [tk.id, [f1.id, f3.id]]), /same variety/);
+    await expectError("the same PO twice is refused", users.weighbridge_operator,
+      (tx) => tx.query("select public.set_ticket_saudas($1, null, null, $2::uuid[])", [tk.id, [f1.id, f1.id]]), /picked twice/);
+    await as(users.weighbridge_operator, (tx) => tx.query("select public.set_ticket_parties($1, null, null, $2)", [tk.id, f1.id]));
+    const one1 = await one(db, "select po_line_ids from public.weighbridge_tickets where id = $1", [tk.id]);
+    check("picking one PO the old way keeps a one-PO list", one1.po_line_ids?.length === 1 && one1.po_line_ids[0] === f1.id);
+    await as(users.weighbridge_operator, (tx) => tx.query("select public.set_ticket_saudas($1, null, null, null)", [tk.id]));
+    check("clearing the sauda clears the list", (await one(db, "select po_line_ids from public.weighbridge_tickets where id = $1", [tk.id])).po_line_ids === null);
+    check("a foreman cannot read how trucks were split over POs",
+      (await as(users.foreman, (tx) => all(tx, "select * from public.qc_inbound_po_alloc"))).length === 0);
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 }

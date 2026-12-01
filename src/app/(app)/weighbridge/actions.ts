@@ -137,8 +137,9 @@ export async function revokeDevice(fd: FormData) {
 export async function assignSauda(fd: FormData) {
   const ticket = str(fd, "ticket_id");
   const here = `/weighbridge/assign?t=${ticket}`;
-  const poLine = optStr(fd, "po_line_id");
-  if (!poLine) back(here, { error: "Choose the PO" });
+  // One or more POs, in the order they are filled.
+  const poLines = fd.getAll("po_line_ids").map(String).filter((x) => /^[0-9a-f-]{36}$/.test(x));
+  if (!poLines.length) back(here, { error: "Choose the PO" });
   const supabase = await createClient();
   // Party is optional: typed by the operator when the PO has none (reused if already in the masters).
   let party: string | null = null;
@@ -148,11 +149,11 @@ export async function assignSauda(fd: FormData) {
     if (pErr) back(here, { error: pErr });
     party = (data as string | null) ?? null;
   }
-  const { error } = await supabase.rpc("set_ticket_parties", {
+  const { error } = await supabase.rpc("set_ticket_saudas", {
     p_ticket: ticket,
     p_party: party,
     p_broker: optStr(fd, "broker_id"),
-    p_po_line: poLine,
+    p_po_lines: poLines,
   });
   if (error) back(here, { error });
   revalidatePath("/weighbridge");

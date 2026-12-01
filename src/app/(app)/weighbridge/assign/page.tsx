@@ -23,6 +23,7 @@ type Row = {
   status: string;
   broker_id: string | null;
   po_line_id: string | null;
+  po_line_ids: string[] | null;
   capture_method: string;
   parties: { name: string } | null;
   brokers: { name: string } | null;
@@ -40,10 +41,10 @@ export default async function AssignSaudaPage({ searchParams }: { searchParams: 
   if (!hasRole(profile, TICKET_CAPTURERS)) redirect("/weighbridge");
 
   const since = new Date(Date.now() - 30 * 86400_000).toISOString();
-  const [{ data: trucks }, { data: saudas }, { data: brokers }, { data: varieties }, { data: parties }] = await Promise.all([
+  const [{ data: trucks }, { data: saudas }, { data: brokers }, { data: varieties }, { data: parties }, { data: allowance }] = await Promise.all([
     supabase
       .from("weighbridge_tickets")
-      .select("id, pid, rst, vehicle_no, vehicle_type, gross_kg, tare_kg, weighed_at, status, broker_id, po_line_id, capture_method, parties(name), brokers(name), weighbridge_devices(name)")
+      .select("id, pid, rst, vehicle_no, vehicle_type, gross_kg, tare_kg, weighed_at, status, broker_id, po_line_id, po_line_ids, capture_method, parties(name), brokers(name), weighbridge_devices(name)")
       .eq("direction", "inbound")
       .in("status", ["awaiting_qc", "qc_in_progress", "submitted"])
       .gte("weighed_at", since)
@@ -53,6 +54,7 @@ export default async function AssignSaudaPage({ searchParams }: { searchParams: 
     supabase.from("brokers").select("id, name").eq("active", true).order("name"),
     supabase.from("varieties").select("id, name").eq("active", true).order("name"),
     supabase.from("parties").select("name").eq("active", true).in("kind", ["supplier", "both"]).order("name"),
+    supabase.from("calc_settings").select("value").eq("key", "po_over_allowance_kg").maybeSingle(),
   ]);
   const rows = (trucks ?? []) as unknown as Row[];
   const lines = (saudas ?? []) as SaudaLine[];
@@ -61,6 +63,7 @@ export default async function AssignSaudaPage({ searchParams }: { searchParams: 
   const sel = rows.find((r) => r.id === sp.t) ?? (sp.t ? undefined : waiting[0]);
   // A truck already on a sauda that has since closed keeps it, but its line is no longer listed.
   const current = sel?.po_line_id ? lines.find((l) => l.line_id === sel.po_line_id) : undefined;
+  const currentIds = (sel?.po_line_ids ?? (sel?.po_line_id ? [sel.po_line_id] : [])).filter((id) => lines.some((l) => l.line_id === id));
 
   return (
     <>
@@ -139,10 +142,12 @@ export default async function AssignSaudaPage({ searchParams }: { searchParams: 
                 varieties={varieties ?? []}
                 lines={lines}
                 parties={(parties ?? []).map((p) => p.name)}
+                grossKg={sel.gross_kg}
+                allowanceKg={Number(allowance?.value ?? 1000)}
                 initial={{
                   broker_id: sel.broker_id ?? "",
                   variety_id: current?.variety_id ?? "",
-                  po_line_id: current?.line_id ?? "",
+                  po_line_ids: current ? currentIds : [],
                   party: current && !current.party ? (sel.parties?.name ?? "") : "",
                 }}
                 action={assignSauda}

@@ -11,7 +11,7 @@ export type SlipFilters = {
   location: string;
 };
 
-const TABS = ["pending", "draft", "final", "paid", "cancelled"];
+const TABS = ["pending", "flagged", "draft", "final", "paid", "cancelled"];
 const isDate = (s: string | undefined) => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s);
 
 export function readFilters(sp: Record<string, string | undefined>): SlipFilters {
@@ -38,11 +38,14 @@ export function filterQs(f: SlipFilters, patch: Partial<SlipFilters> = {}) {
 
 /**
  * Slips matching the filters, newest day first and by RST within a day.
- * "Khad pending" is draft slips with a later-entry deduction still open.
+ * "Khad pending" is draft slips with a later-entry deduction still open; "Flagged" is draft or
+ * final slips that went over their PO by more than the allowance.
  */
 export async function querySlips<T>(supabase: SupabaseClient, f: SlipFilters, select: string, limit = 500): Promise<T[]> {
   let query = supabase.from("purchase_slips").select(select).order("slip_date", { ascending: false }).order("rst", { ascending: true }).limit(limit);
   if (f.tab === "pending") query = query.eq("status", "draft");
+  // Over the PO by more than the allowance, still to be approved or paid.
+  else if (f.tab === "flagged") query = query.eq("flagged", true).in("status", ["draft", "final"]);
   else if (f.tab !== "all") query = query.eq("status", f.tab);
   if (f.from) query = query.gte("slip_date", f.from);
   if (f.to) query = query.lte("slip_date", f.to);

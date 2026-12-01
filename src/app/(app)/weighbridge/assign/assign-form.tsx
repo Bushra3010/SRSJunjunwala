@@ -27,7 +27,10 @@ function Submit({ disabled }: { disabled: boolean }) {
   );
 }
 
-/** Broker -> variety -> the open POs of that broker for that variety -> pick one. */
+/**
+ * Broker -> variety -> the open POs of that broker for that variety -> tick one or more.
+ * The POs are filled in the order ticked: each takes what it has left, the last takes the rest.
+ */
 export function AssignForm({
   ticketId,
   rst,
@@ -35,6 +38,8 @@ export function AssignForm({
   varieties,
   lines,
   parties,
+  grossKg,
+  allowanceKg,
   initial,
   action,
 }: {
@@ -44,13 +49,15 @@ export function AssignForm({
   varieties: Opt[];
   lines: SaudaLine[];
   parties: string[];
-  initial: { broker_id: string; variety_id: string; po_line_id: string; party: string };
+  grossKg: number | null;
+  allowanceKg: number;
+  initial: { broker_id: string; variety_id: string; po_line_ids: string[]; party: string };
   action: (fd: FormData) => Promise<void>;
 }) {
   // "" = not chosen yet, "none" = no broker (no brokerage on the slip).
-  const [broker, setBroker] = useState(initial.broker_id || (initial.po_line_id ? "none" : ""));
+  const [broker, setBroker] = useState(initial.broker_id || (initial.po_line_ids.length ? "none" : ""));
   const [variety, setVariety] = useState(initial.variety_id);
-  const [lineId, setLineId] = useState(initial.po_line_id);
+  const [picked, setPicked] = useState<string[]>(initial.po_line_ids);
   const [party, setParty] = useState(initial.party);
 
   const matches = useMemo(
@@ -60,15 +67,25 @@ export function AssignForm({
         : [],
     [lines, broker, variety],
   );
-  const chosen = matches.find((l) => l.line_id === lineId);
+  const chosen = picked.map((id) => matches.find((l) => l.line_id === id)).filter((l): l is SaudaLine => !!l);
+  const first = chosen[0];
+  // One truck is one party: the first PO with a party decides it.
+  const poParty = chosen.find((l) => l.party)?.party ?? null;
+  const otherParty = poParty ? chosen.find((l) => l.party && l.party !== poParty) : undefined;
+  const leftKg = chosen.reduce((a, l) => a + Math.max(0, Number(l.remaining_kg ?? 0)), 0);
+
+  const toggle = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
+  const reset = () => setPicked([]);
 
   return (
     <form action={action} className="space-y-5">
       <input type="hidden" name="ticket_id" value={ticketId} />
       <input type="hidden" name="rst" value={rst} />
       <input type="hidden" name="broker_id" value={broker === "none" ? "" : broker} />
-      <input type="hidden" name="po_line_id" value={chosen ? chosen.line_id : ""} />
-      <input type="hidden" name="po_no" value={chosen?.order_no ?? ""} />
+      {chosen.map((l) => (
+        <input key={l.line_id} type="hidden" name="po_line_ids" value={l.line_id} />
+      ))}
+      <input type="hidden" name="po_no" value={chosen.map((l) => l.order_no).join(" + ")} />
 
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="label">
@@ -78,7 +95,7 @@ export function AssignForm({
             value={broker}
             onChange={(e) => {
               setBroker(e.target.value);
-              setLineId("");
+              reset();
             }}
           >
             <option value="">Choose…</option>
@@ -97,7 +114,7 @@ export function AssignForm({
             value={variety}
             onChange={(e) => {
               setVariety(e.target.value);
-              setLineId("");
+              reset();
             }}
           >
             <option value="">Choose…</option>
@@ -120,36 +137,70 @@ export function AssignForm({
           </p>
         ) : (
           <div className="space-y-2">
-            {matches.map((l) => (
-              <label
-                key={l.line_id}
-                className="flex cursor-pointer items-center gap-3 rounded-lg border-2 border-line p-3 has-[:checked]:border-[#1f6b32] has-[:checked]:bg-[#f1faf4]"
-              >
-                <input type="radio" name="pick" checked={lineId === l.line_id} onChange={() => setLineId(l.line_id)} className="size-4 accent-[#1f6b32]" />
-                <span className="min-w-0 flex-1">
-                  <span className="block font-bold text-ink">{l.order_no}</span>
-                  <span className="block text-[13px] text-muted">
-                    {l.party ?? "Party not known yet"} · {l.variety}
+            <p className="text-[12px] text-muted">
+              Tick one PO, or more when the first does not have enough left. They are filled in the order you tick them; the last one takes the rest.
+            </p>
+            {matches.map((l) => {
+              const n = picked.indexOf(l.line_id);
+              return (
+                <label
+                  key={l.line_id}
+                  className="flex cursor-pointer items-center gap-3 rounded-lg border-2 border-line p-3 has-[:checked]:border-[#1f6b32] has-[:checked]:bg-[#f1faf4]"
+                >
+                  <input type="checkbox" checked={n >= 0} onChange={() => toggle(l.line_id)} className="size-4 accent-[#1f6b32]" aria-label={`Use ${l.order_no}`} />
+                  <span
+                    className={`grid size-6 shrink-0 place-items-center rounded-full text-[12px] font-bold ${n >= 0 ? "bg-[#1f6b32] text-white" : "bg-canvas text-muted"}`}
+                    aria-hidden
+                  >
+                    {n >= 0 ? n + 1 : ""}
                   </span>
-                </span>
-                <span className="text-right text-[12px] tabular-nums text-muted">
-                  Left <b className="text-ink">{q(l.remaining_kg)}</b>
-                  <span className="block">of {q(l.ordered_kg)}</span>
-                </span>
-              </label>
-            ))}
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-bold text-ink">{l.order_no}</span>
+                    <span className="block text-[13px] text-muted">
+                      {l.party ?? "Party not known yet"} · {l.variety}
+                    </span>
+                  </span>
+                  <span className="text-right text-[12px] tabular-nums text-muted">
+                    Left <b className={Number(l.remaining_kg ?? 0) <= 0 ? "text-danger" : "text-ink"}>{q(l.remaining_kg)}</b>
+                    <span className="block">of {q(l.ordered_kg)}</span>
+                  </span>
+                </label>
+              );
+            })}
+            {chosen.length > 0 && (
+              <div className="rounded-lg bg-canvas p-3 text-[13px]">
+                <p>
+                  {chosen.length === 1 ? "This PO has" : `These ${chosen.length} POs have`} <b>{q(leftKg)}</b> left
+                  {grossKg != null && (
+                    <>
+                      {" "}
+                      · truck gross <b>{q(grossKg)}</b> (the net is known after unloading)
+                    </>
+                  )}
+                  .
+                </p>
+                <p className="mt-1 text-[12px] text-muted">
+                  Up to {q(allowanceKg)} over the last PO is charged at the same rate. More than that, the slip goes to accounts flagged.
+                </p>
+              </div>
+            )}
+            {otherParty && (
+              <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-[13px] text-red-800">
+                {otherParty.order_no} belongs to {otherParty.party}, not {poParty}. One truck is one party: untick one of them.
+              </p>
+            )}
           </div>
         )}
       </fieldset>
 
-      {chosen && (
+      {first && (
         <div>
           <label className="label" htmlFor="party_name">
             5. Party <span className="font-normal text-muted">(optional)</span>
           </label>
-          {chosen.party ? (
+          {poParty ? (
             <p className="mt-1 rounded-lg bg-canvas p-3 text-[13px] text-ink">
-              <b>{chosen.party}</b> <span className="text-muted">— the party on this PO</span>
+              <b>{poParty}</b> <span className="text-muted">— the party on {chosen.length > 1 ? "these POs" : "this PO"}</span>
             </p>
           ) : (
             <>
@@ -176,7 +227,7 @@ export function AssignForm({
         </div>
       )}
 
-      <Submit disabled={!chosen} />
+      <Submit disabled={!first || !!otherParty} />
     </form>
   );
 }

@@ -84,6 +84,11 @@ export type Slip = {
   ticket_net_kg: number;
   net_kg: number;
   rate_per_qtl: number | null;
+  /** How the truck was split over its POs (set when the QC is posted). */
+  po_split: { po_no: string; kg: number; rate: number | null; over_kg: number }[] | null;
+  /** Over the PO by more than the allowance: the accountant checks the rate. */
+  flagged: boolean;
+  flag_reason: string | null;
   early_payment: boolean;
   claim_details: string | null;
   amount: number;

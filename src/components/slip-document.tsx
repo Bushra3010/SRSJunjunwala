@@ -1,7 +1,20 @@
 import { lineRateText, qtl, rs, slipDate, type Slip, type SlipLine } from "@/lib/slips";
 
 /** The printed purchase slip, laid out like the factory's paper "Paddy/Rice/Wheat slip". */
+/**
+ * The truck's parts by PO when it was split over more than one rate — only while the slip's
+ * rate is still the blend of those parts (an edited rate makes the split stale, so it is hidden).
+ */
+function rateSplit(slip: Slip) {
+  const parts = (slip.po_split ?? []).filter((p) => p.rate != null && Number(p.kg) > 0);
+  if (parts.length < 2 || new Set(parts.map((p) => Number(p.rate))).size < 2) return null;
+  const kg = parts.reduce((a, p) => a + Number(p.kg), 0);
+  const blend = Math.round((parts.reduce((a, p) => a + Number(p.kg) * Number(p.rate), 0) / kg) * 100) / 100;
+  return Math.abs(blend - Number(slip.rate_per_qtl ?? -1)) < 0.006 ? parts : null;
+}
+
 export function SlipDocument({ slip, lines }: { slip: Slip; lines: SlipLine[] }) {
+  const split = rateSplit(slip);
   const cell = "border border-[#1b1b1b] px-2.5 py-1.5";
   return (
     <article className="slip-doc mx-auto w-full max-w-[720px] bg-white p-4 text-[13px] text-black sm:p-6" aria-label={`Purchase slip ${slip.slip_no}`}>
@@ -65,6 +78,11 @@ export function SlipDocument({ slip, lines }: { slip: Slip; lines: SlipLine[] })
             </th>
             <td className={`${cell} text-right font-bold tabular-nums`} colSpan={2}>
               {slip.rate_per_qtl ?? "—"}
+              {split && (
+                <span className="block text-[11px] font-normal text-[#475569]">
+                  {split.map((p) => `${qtl(p.kg)} q × ₹${p.rate} (${p.po_no})`).join(" + ")}
+                </span>
+              )}
             </td>
           </tr>
           <tr>
