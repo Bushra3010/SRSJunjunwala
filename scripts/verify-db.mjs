@@ -1116,7 +1116,7 @@ async function main() {
     await apiErr("a first weight is required", "wb_api_create_ticket", [sha(KEY), JSON.stringify({ rst: 4402, vehicle_no: "A1", direction: "inbound" })], /VALIDATION/);
     await apiErr("bad numbers are a validation error, not a crash", "wb_api_create_ticket", [sha(KEY), JSON.stringify({ rst: "abc", vehicle_no: "A1", direction: "inbound", gross_kg: 1 })], /VALIDATION/);
 
-    await apiErr("second weight heavier than gross is refused", "wb_api_update_ticket", [sha(KEY), "K1-0001", JSON.stringify({ second_weight_kg: 19000 })], /VALIDATION: gross/);
+    await apiErr("an explicit tare heavier than the gross is refused", "wb_api_update_ticket", [sha(KEY), "K1-0001", JSON.stringify({ tare_kg: 19000 })], /VALIDATION: gross/);
     const done = await api("wb_api_update_ticket", sha(KEY), "K1-0001", JSON.stringify({ second_weight_kg: 6250 }));
     check("PUT second weight fills tare (found by the machine ticket number); net = 12000 kg",
       done.result === "completed" && Number(done.ticket.tare_kg) === 6250 && Number(done.ticket.net_kg) === 12000 && done.ticket.second_weight_pending === false, JSON.stringify(done));
@@ -1450,6 +1450,37 @@ async function main() {
     check("someone else cannot remove the note", del.length === 0);
     const own = await as(users.qc_unloading, (tx) => all(tx, "delete from public.qc_voice_notes where id = $1 returning id", [n.id]));
     check("the person who recorded it can remove it", own.length === 1);
+  }
+
+  console.log("\nWeighbridge API: direction from the weights");
+  {
+    const sha = (k) => createHash("sha256").update(k).digest("hex");
+    const KEY = "srswb_dir_" + randomUUID().replaceAll("-", "");
+    await as(users.admin, (tx) => tx.query("select public.wb_device_create('Kanta dir', $1, 'srswb_di')", [sha(KEY)]));
+    const api = (fn, ...args) => one(db, `select public.${fn}(${args.map((_, i) => "$" + (i + 1)).join(", ")}) as r`, args).then((x) => x.r);
+    // A loading truck sent as purchase: empty weight as gross, then the loaded weight.
+    await api("wb_api_create_ticket", sha(KEY), JSON.stringify({ rst: 8813, vehicle_no: "RJ19GJ1353", direction: "inbound", gross_kg: 15535, ticket_ref: "DIR-1" }));
+    const r = await api("wb_api_update_ticket", sha(KEY), "DIR-1", JSON.stringify({ second_weight_kg: 57480 }));
+    check("a heavier second weight turns the ticket into loading: tare 15535, gross 57480, outbound",
+      r.result === "completed" && r.ticket.direction === "outbound" && Number(r.ticket.tare_kg) === 15535 && Number(r.ticket.gross_kg) === 57480 && Number(r.ticket.net_kg) === 41945 && /corrected/.test(r.warning ?? ""), JSON.stringify(r));
+    const again = await api("wb_api_update_ticket", sha(KEY), "DIR-1", JSON.stringify({ second_weight_kg: 57480 }));
+    check("sending the same second weight again is unchanged", again.result === "unchanged");
+    // A purchase truck sent as sales: loaded weight as tare, then the empty weight.
+    await api("wb_api_create_ticket", sha(KEY), JSON.stringify({ rst: 8814, vehicle_no: "UP32AA8814", direction: "outbound", tare_kg: 30000, ticket_ref: "DIR-2" }));
+    const r2 = await api("wb_api_update_ticket", sha(KEY), "DIR-2", JSON.stringify({ second_weight_kg: 9000 }));
+    check("a lighter second weight turns the ticket into unloading: gross 30000, tare 9000, inbound",
+      r2.ticket.direction === "inbound" && Number(r2.ticket.gross_kg) === 30000 && Number(r2.ticket.tare_kg) === 9000, JSON.stringify(r2));
+    // Normal trucks are untouched.
+    await api("wb_api_create_ticket", sha(KEY), JSON.stringify({ rst: 8815, vehicle_no: "UP32AA8815", direction: "inbound", gross_kg: 30000, ticket_ref: "DIR-3" }));
+    const r3 = await api("wb_api_update_ticket", sha(KEY), "DIR-3", JSON.stringify({ second_weight_kg: 9000 }));
+    check("a normal purchase truck stays inbound with no warning", r3.ticket.direction === "inbound" && Number(r3.ticket.tare_kg) === 9000 && !r3.warning);
+    // Once QC has started the ticket is not turned around.
+    await api("wb_api_create_ticket", sha(KEY), JSON.stringify({ rst: 8816, vehicle_no: "UP32AA8816", direction: "inbound", gross_kg: 15000, ticket_ref: "DIR-4" }));
+    const tk = await one(db, "select id from public.weighbridge_tickets where ticket_ref = 'DIR-4'");
+    await as(users.qc_unloading, (tx) => tx.query("select public.start_qc_inbound($1)", [tk.id]));
+    let msg = "";
+    try { await api("wb_api_update_ticket", sha(KEY), "DIR-4", JSON.stringify({ second_weight_kg: 40000 })); } catch (e) { msg = e.message; }
+    check("after QC has started, a heavier second weight is refused with a clear conflict", /CONFLICT: .*QC has already started/.test(msg), msg);
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);

@@ -120,7 +120,7 @@ Same `ticket_ref` again → `200` with `"result": "exists"` and the same ticket.
 
 | Field | Type | Required | Notes |
 |---|---|---|---|
-| `second_weight_kg` | number | yes* | Fills whichever weight is missing (tare for a purchase truck, gross for a sales truck) |
+| `second_weight_kg` | number | yes* | Fills whichever weight is missing (tare for a purchase truck, gross for a sales truck). If the truck is **heavier** at the second weighing it was loaded (sales); if **lighter**, unloaded (purchase). When that does not match the `direction` sent with the first weight, the ERP turns the ticket around (before QC starts) and the reply carries a `warning`. Please still send the right `direction`. |
 | `gross_kg` / `tare_kg` | number | *or these | To say explicitly which weight it is |
 | `vehicle_type` | string | no | Saved only if it was not sent before |
 | `unit` | string | no | `kg` (default), `quintal`, `tonne` |
