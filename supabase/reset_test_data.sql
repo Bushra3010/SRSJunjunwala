@@ -7,7 +7,8 @@
 -- THIS CANNOT BE UNDONE. Take a backup first (Supabase → Database → Backups).
 --
 -- KEPT: plant, production equipment, calc settings, moisture slabs,
---       purchase deduction types, rice grades, Tally settings, user accounts.
+--       purchase deduction types, rice grades, Tally settings, user accounts,
+--       weighbridge machines (API keys), labour work types and rates.
 -- GONE: every truck, QC entry, purchase slip, payment, stock movement,
 --       production batch, purchase/sales order and RST cycle.
 --
@@ -22,7 +23,7 @@ begin;
 -- transaction and go back on at the end.
 --   app.admin_delete -> stock_movements, payments, purchase_slip_sends,
 --                       tally_exported, tally_exports
---   app.via_rpc      -> weighbridge_tickets
+--   app.via_rpc      -> weighbridge_tickets, labour_entries, labour_payments
 --   no escape        -> production_batches, batch_inputs, batch_events,
 --                       batch_quantity_ledger, milling_stage_events,
 --                       production_faults  (production_write_guard refuses
@@ -41,6 +42,10 @@ alter table public.batch_quantity_ledger  disable trigger batch_quantity_ledger_
 -- ---------------------------------------------------------------------
 -- A. Transactions — slips, money, stock, production, QC, trucks, orders
 -- ---------------------------------------------------------------------
+delete from public.qc_voice_notes;   -- audio files in the qc-voice bucket go via Storage
+delete from public.labour_payments;
+delete from public.labour_entries;
+
 delete from public.purchase_slip_sends;
 delete from public.purchase_slip_lines;
 delete from public.purchase_slips;
@@ -56,11 +61,13 @@ delete from public.milling_stage_events;
 delete from public.production_faults;
 delete from public.production_batches;
 
+delete from public.qc_inbound_po_alloc;
 delete from public.qc_outbound_lines;
 delete from public.qc_outbound;
 delete from public.qc_inbound_lines;
 delete from public.qc_inbound;
 
+delete from public.weighbridge_live;
 delete from public.weighbridge_tickets;
 
 delete from public.so_lines;
@@ -83,6 +90,8 @@ delete from public.voucher_overrides;
 --    Nothing else points at them once section A has run.
 -- ---------------------------------------------------------------------
 delete from public.variety_output_standards;
+delete from public.variety_slip_params;
+delete from public.labour_gangs;
 
 delete from public.varieties;
 delete from public.brokers;
@@ -107,6 +116,8 @@ alter sequence public.receipt_no_seq restart with 1;
 alter sequence public.dispatch_no_seq restart with 1;
 alter sequence public.lot_seq restart with 1;
 alter sequence public.tally_export_seq restart with 1;
+alter sequence public.labour_entry_seq restart with 1;
+alter sequence public.labour_payment_seq restart with 1;
 delete from public.batch_counters;
 
 -- ---------------------------------------------------------------------
@@ -134,6 +145,10 @@ union all select 'varieties', count(*) from public.varieties
 union all select 'parties', count(*) from public.parties
 union all select 'brokers', count(*) from public.brokers
 union all select 'locations', count(*) from public.locations
+union all select 'labour_entries', count(*) from public.labour_entries
+union all select 'qc_voice_notes', count(*) from public.qc_voice_notes
+union all select 'weighbridge_devices (kept)', count(*) from public.weighbridge_devices
+union all select 'labour_work_types (kept)', count(*) from public.labour_work_types
 union all select 'plants (kept)', count(*) from public.plants
 union all select 'production_equipment (kept)', count(*) from public.production_equipment
 union all select 'rice_grades (kept)', count(*) from public.rice_grades
