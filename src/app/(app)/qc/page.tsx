@@ -49,7 +49,12 @@ export default async function QcPage({ searchParams }: { searchParams: Promise<S
     .in("status", ["awaiting_qc", "qc_in_progress", "submitted"])
     .order("weighed_at", { ascending: true })
     .limit(100);
-  const queue = (queueData ?? []) as Ticket[];
+  // A purchase truck reaches QC only once the weighbridge has assigned its sauda (setting qc_needs_sauda).
+  const { data: needsSauda } = await supabase.from("calc_settings").select("value").eq("key", "qc_needs_sauda").maybeSingle();
+  const gate = tab === "inbound" && Number(needsSauda?.value ?? 1) === 1;
+  const all = (queueData ?? []) as Ticket[];
+  const queue = gate ? all.filter((t) => t.status !== "awaiting_qc" || t.po_line_id) : all;
+  const withoutSauda = all.length - queue.length;
 
   const groups: { title: string; status: string; hint: string }[] = [
     { title: "Awaiting QC", status: "awaiting_qc", hint: "Trucks at the point, QC not started" },
@@ -114,6 +119,11 @@ export default async function QcPage({ searchParams }: { searchParams: Promise<S
       </Card>
 
       <div className="space-y-6">
+        {withoutSauda > 0 && (
+          <Note>
+            {withoutSauda} purchase truck{withoutSauda === 1 ? " is" : "s are"} weighed but waiting for the sauda at the weighbridge (Weighbridge → Assign sauda). They appear here once it is assigned.
+          </Note>
+        )}
         {groups.map((g, gi) => {
           const rows = queue.filter((t) => t.status === g.status);
           return (

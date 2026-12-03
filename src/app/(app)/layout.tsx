@@ -45,6 +45,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const { count: exceptionCount } = canOpen(profile, "weighbridge")
     ? await supabase.from("weighbridge_tickets").select("id", { count: "exact", head: true }).in("status", ["exception", "duplicate"])
     : { count: 0 };
+  const { data: transportOverdue } = canOpen(profile, "transport") ? await supabase.rpc("transport_overdue_count") : { data: 0 };
 
   return (
     <AppShell
@@ -54,6 +55,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       roleLabel={ROLE_LABELS[profile.role] + (profile.extra_roles.length ? ` +${profile.extra_roles.length}` : "")}
       initials={initials}
       exceptionCount={exceptionCount ?? 0}
+      transportOverdue={Number(transportOverdue ?? 0)}
       today={date(todayIST())}
       signOut={signOut}
     >

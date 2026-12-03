@@ -93,7 +93,7 @@ async function resolveTicket(fd: FormData, action: "accept" | "cancel") {
   const { error } = await supabase.rpc("resolve_ticket", { p_ticket: id, p_action: action, p_note: note });
   if (error) back(path, { error });
   revalidatePath("/weighbridge");
-  back(path, { notice: action === "cancel" ? "Ticket cancelled" : "Ticket accepted and released to QC" });
+  back(path, { notice: action === "cancel" ? "Ticket cancelled" : "Ticket accepted. A purchase truck now waits for its sauda (Assign sauda); QC follows." });
 }
 
 export async function startCycle(fd: FormData) {

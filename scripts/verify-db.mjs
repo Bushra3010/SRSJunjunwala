@@ -113,6 +113,10 @@ async function main() {
     check("weighbridge operator sees no QC records (party/broker)", (await all(tx, "select * from public.qc_inbound")).length === 0);
   });
 
+  // Older flows below start purchase QC straight on a ticket; "QC only after the sauda" is
+  // switched on and tested in its own section at the end.
+  await db.query("update public.calc_settings set value = 0 where key = 'qc_needs_sauda'");
+
   console.log("\nT-01 RST reuse across cycles");
   const t1 = await as(users.weighbridge_operator, (tx) =>
     one(tx, `insert into public.weighbridge_tickets (plant_id, rst, vehicle_no, direction, gross_kg, weighed_at)
@@ -1722,6 +1726,108 @@ async function main() {
     check("the accountant's 'move to' list shows open POs of the variety, with vehicles or quintals left",
       ch(trali.id)?.vehicles_left === 2 && ch(trala.id)?.vehicles_left === 0 && ch(wpo.id)?.vehicle_type === null && Number(ch(wpo.id)?.remaining_kg) === 29000,
       JSON.stringify(choices.filter((c) => [trali.id, trala.id, wpo.id].includes(c.po_line_id))));
+  }
+
+  console.log("\nGross weight -> Assign sauda -> only then QC (client video, 3 Dec)");
+  {
+    await db.query("update public.calc_settings set value = 1 where key = 'qc_needs_sauda'");
+    const v = (await one(db, "select id from public.varieties where code = 'HYB'")).id;
+    const ann = (await one(db, "select id from public.parties where name = 'Annapurna Trading Co'")).id;
+    const pol = await as(users.commercial, async (tx) => {
+      const p = await one(tx, "insert into public.purchase_orders (plant_id, supplier_id) values ($1, $2) returning id", [PLANT, ann]);
+      return (await one(tx, "insert into public.po_lines (po_id, line_no, variety_id, ordered_kg, rate_per_qtl) values ($1, 1, $2, 50000, 2225) returning id", [p.id, v])).id;
+    });
+    // First weighing: gross only, sent by the weighbridge machine through the API.
+    const sha = (k) => createHash("sha256").update(k).digest("hex");
+    const KEY = "srswb_flow_" + randomUUID().replaceAll("-", "");
+    await as(users.admin, (tx) => tx.query("select public.wb_device_create('Kanta flow', $1, 'srswb_fl')", [sha(KEY)]));
+    const api = (fn, ...args) => one(db, `select public.${fn}(${args.map((_, i) => "$" + (i + 1)).join(", ")}) as r`, args).then((x) => x.r);
+    await api("wb_api_create_ticket", sha(KEY), JSON.stringify({ rst: 99501, vehicle_no: "UP41AX6953", direction: "inbound", gross_kg: 20500, ticket_ref: "FLOW-1" }));
+    const tk = await one(db, "select id, status::text from public.weighbridge_tickets where ticket_ref = 'FLOW-1'");
+    check("a truck with only its gross weight is waiting (not an exception)", tk.status === "awaiting_qc", tk.status);
+    const findQc = () => as(users.qc_unloading, (tx) => all(tx, "select * from public.purchase_qc_search('99501')"));
+    check("before the sauda: the QC man does not see the truck", (await findQc()).length === 0);
+    await expectError("before the sauda: QC cannot start on it", users.qc_unloading,
+      (tx) => tx.query("select public.start_qc_inbound($1)", [tk.id]), /has no sauda yet/);
+    await as(users.weighbridge_operator, (tx) => tx.query("select public.set_ticket_saudas($1, null, null, $2::uuid[])", [tk.id, [pol]]));
+    const seen = await findQc();
+    check("after the sauda: the QC man sees the truck with its PO", seen.length === 1 && /^PO-/.test(seen[0].po_no ?? ""), JSON.stringify(seen));
+    const qid = (await as(users.qc_unloading, (tx) => one(tx, "select public.start_qc_inbound($1) as id", [tk.id]))).id;
+    check("after the sauda: QC starts", !!qid);
+    // Second weighing after unloading completes the ticket.
+    const r = await api("wb_api_update_ticket", sha(KEY), "FLOW-1", JSON.stringify({ second_weight_kg: 7500 }));
+    check("the second (empty) weight after unloading completes the ticket: net 130 q", r.result === "completed" && Number(r.ticket.net_kg) === 13000, JSON.stringify(r));
+
+    // RST typed in by hand, then the machine sends the same RST for another truck (seen live on 3 Dec).
+    const typed = await as(users.weighbridge_operator, (tx) =>
+      one(tx, `insert into public.weighbridge_tickets (plant_id, rst, vehicle_no, direction, gross_kg, tare_kg, weighed_at)
+               values ($1, 99602, 'UP 32 HH 2342', 'inbound', 30000, 10000, now() - interval '1 hour') returning id, pid, status::text`, [PLANT]));
+    await api("wb_api_create_ticket", sha(KEY), JSON.stringify({ rst: 99602, vehicle_no: "UP41T7395", direction: "inbound", gross_kg: 19640, ticket_ref: "FLOW-2" }));
+    const m2 = await one(db, "select status::text, resolution_note, exception_reason from public.weighbridge_tickets where ticket_ref = 'FLOW-2'");
+    check("machine RST that was only typed in by hand before: the machine's truck goes to Assign sauda, not Exceptions",
+      m2.status === "awaiting_qc" && m2.exception_reason === null && m2.resolution_note?.includes(typed.pid), JSON.stringify(m2));
+    check("…and the typed entry is left as it was", (await one(db, "select status::text from public.weighbridge_tickets where id = $1", [typed.id])).status === typed.status);
+    await api("wb_api_create_ticket", sha(KEY), JSON.stringify({ rst: 99602, vehicle_no: "UP41ZZ0001", direction: "inbound", gross_kg: 18000, ticket_ref: "FLOW-3" }));
+    check("two machine tickets with one RST still go to Exceptions (a real clash)",
+      (await one(db, "select status::text from public.weighbridge_tickets where ticket_ref = 'FLOW-3'")).status === "exception");
+    await api("wb_api_create_ticket", sha(KEY), JSON.stringify({ rst: 99603, vehicle_no: "UP41AA1111", direction: "inbound", gross_kg: 18000, ticket_ref: "FLOW-4" }));
+    const typed2 = await as(users.weighbridge_operator, (tx) =>
+      one(tx, `insert into public.weighbridge_tickets (plant_id, rst, vehicle_no, direction, gross_kg, weighed_at)
+               values ($1, 99603, 'UP 41 BB 2222', 'inbound', 21000, now()) returning status::text`, [PLANT]));
+    check("typing by hand an RST the machine already used goes to Exceptions", typed2.status === "exception");
+    const second = await api("wb_api_update_ticket", sha(KEY), "FLOW-2", JSON.stringify({ second_weight_kg: 7000 }));
+    check("the machine's second weight lands on its own ticket, not the typed one with the same RST",
+      second.result === "completed" && second.ticket.vehicle_no === "UP41T7395" && Number(second.ticket.net_kg) === 12640, JSON.stringify(second.ticket));
+  }
+
+  console.log("\nTransport: every sales dispatch is tracked to its destination");
+  {
+    const trip = await as(users.accountant, (tx) => one(tx, "select * from public.transport_trip_list where qc_id = $1", [oq]));
+    check("a posted sales dispatch makes a transport entry automatically, with vehicle, customer, SO, bags and weight",
+      !!trip && /^TR-\d{5}$/.test(trip.pid) && trip.vehicle_no === "HR 38 AE 5567" && trip.customer === "Sunrise Exports" && trip.so_no === so.so_no
+        && trip.bags === 65 && Number(trip.net_kg) === 3250 && trip.trip_status === "in_transit" && trip.unloaded === false,
+      JSON.stringify(trip && { pid: trip.pid, v: trip.vehicle_no, c: trip.customer, so: trip.so_no, bags: trip.bags, kg: trip.net_kg, st: trip.trip_status }));
+    check("a dispatch that is not posted has no transport entry", !(await one(db, "select 1 as x from public.transport_trips where qc_id = $1", [oq2])));
+
+    // Dispatched 5 days ago, 2 days to Gandhidham: 3 days overdue.
+    await db.query("update public.transport_trips set dispatched_at = now() - interval '5 days' where id = $1", [trip.id]);
+    await as(users.commercial, (tx) => tx.query("select public.update_transport_trip($1, $2::jsonb)", [trip.id,
+      JSON.stringify({ from_place: "Barabanki", to_place: "Gandhidham", transporter: "Shiv Roadlines", freight_amount: "42000", eta_days: "2" })]));
+    let t = await as(users.commercial, (tx) => one(tx, "select * from public.transport_trip_list where id = $1", [trip.id]));
+    check("route, transporter, freight and 2 days to reach are saved; expected date = dispatch + 2 days",
+      t.to_place === "Gandhidham" && t.transporter === "Shiv Roadlines" && Number(t.freight_amount) === 42000 && t.eta_days === 2, JSON.stringify({ to: t.to_place, eta: t.eta_days, exp: t.expected_on }));
+    check("past the expected date and not unloaded: overdue by 3 days", t.trip_status === "overdue" && t.days_overdue === 3, `${t.trip_status} ${t.days_overdue}`);
+    check("the overdue count reaches the people who handle transport", (await as(users.accountant, (tx) => one(tx, "select public.transport_overdue_count() as n"))).n >= 1);
+    check("…but not others", (await as(users.foreman, (tx) => one(tx, "select public.transport_overdue_count() as n"))).n === 0);
+
+    await as(users.commercial, (tx) => tx.query("select public.update_transport_trip($1, $2::jsonb)", [trip.id, JSON.stringify({ unloaded: true })]));
+    t = await as(users.commercial, (tx) => one(tx, "select * from public.transport_trip_list where id = $1", [trip.id]));
+    check("ticking Unloaded records who and the date, and it is no longer overdue",
+      t.unloaded === true && !!t.unloaded_on && t.unloaded_by === users.commercial && t.trip_status === "unloaded" && t.days_overdue === 0, JSON.stringify({ st: t.trip_status, by: t.unloaded_by_name }));
+    await as(users.accountant, (tx) => tx.query("select public.update_transport_trip($1, $2::jsonb)", [trip.id, JSON.stringify({ freight_paid: true, payment_received: true })]));
+    t = await as(users.accountant, (tx) => one(tx, "select * from public.transport_trip_list where id = $1", [trip.id]));
+    check("freight paid and payment received ticked by the accountant: the trip is closed",
+      t.freight_paid && t.payment_received && t.freight_paid_by === users.accountant && t.trip_status === "closed", JSON.stringify({ st: t.trip_status }));
+    await as(users.accountant, (tx) => tx.query("select public.update_transport_trip($1, $2::jsonb)", [trip.id, JSON.stringify({ payment_received: false })]));
+    t = await as(users.accountant, (tx) => one(tx, "select * from public.transport_trip_list where id = $1", [trip.id]));
+    check("a tick can be taken off again (who / when cleared)", t.payment_received === false && t.payment_received_by === null && t.trip_status === "unloaded");
+
+    await expectError("a QC loader cannot change transport", users.qc_loading,
+      (tx) => tx.query("select public.update_transport_trip($1, $2::jsonb)", [trip.id, JSON.stringify({ unloaded: false })]), /PERMISSION_DENIED/);
+    check("a foreman cannot see transport", (await as(users.foreman, (tx) => all(tx, "select * from public.transport_trips"))).length === 0);
+    await expectError("estimated days are checked", users.commercial,
+      (tx) => tx.query("select public.update_transport_trip($1, $2::jsonb)", [trip.id, JSON.stringify({ eta_days: "90" })]), /between 0 and 60/);
+    let direct = "";
+    try { await as(users.commercial, (tx) => tx.query("update public.transport_trips set unloaded = false where id = $1", [trip.id])); } catch (e) { direct = e.message; }
+    check("the table cannot be changed directly, only through the transport actions",
+      (await one(db, "select unloaded from public.transport_trips where id = $1", [trip.id])).unloaded === true, direct);
+
+    // Reversing the dispatch cancels its transport entry.
+    await as(users.qc_head, (tx) => tx.query("select public.reverse_qc_outbound($1, 'Wrong truck')", [oq]));
+    const c = await one(db, "select cancelled, cancel_reason from public.transport_trips where id = $1", [trip.id]);
+    check("a reversed dispatch cancels its transport entry", c.cancelled === true && /Wrong truck/.test(c.cancel_reason ?? ""), JSON.stringify(c));
+    await expectError("a cancelled entry cannot be changed", users.commercial,
+      (tx) => tx.query("select public.update_transport_trip($1, $2::jsonb)", [trip.id, JSON.stringify({ unloaded: true })]), /cancelled/);
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);

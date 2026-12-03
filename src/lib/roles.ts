@@ -51,6 +51,7 @@ export type NavKey =
   | "accounts"
   | "purchase-slips"
   | "labour"
+  | "transport"
   | "admin";
 
 /** Which roles may open each module (PRD §9). Enforced again by RLS in the database. */
@@ -68,6 +69,8 @@ export const NAV_ACCESS: Record<NavKey, Role[]> = {
   // Weighbridge operator and management can open slips to fill in Khad (set per deduction in Slip parameters).
   "purchase-slips": ["admin", "management", "accountant", "commercial", "qc_head", "weighbridge_operator"],
   labour: ["admin", "management", "labour_supervisor", "accountant"],
+  // Outbound trucks to their destination; QC head may look, the others also tick Unloaded / Freight / Payment.
+  transport: ["admin", "management", "commercial", "accountant", "qc_head"],
   admin: ["admin", "management"],
 };
 

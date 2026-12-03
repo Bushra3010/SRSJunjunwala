@@ -20,6 +20,8 @@ export type Ticket = {
   tare_kg: number | null;
   net_kg: number | null;
   ticket_ref: string | null;
+  /** The sauda (PO line) the weighbridge assigned; a purchase truck reaches QC only with one. */
+  po_line_id?: string | null;
   weighed_at: string;
   capture_method: "sms" | "manual" | "import";
   source_payload: string | null;

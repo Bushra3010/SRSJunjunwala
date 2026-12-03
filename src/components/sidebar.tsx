@@ -19,6 +19,7 @@ import {
   LogOut,
   Menu,
   HardHat,
+  Route,
   ReceiptText,
   PanelLeftClose,
   PanelLeftOpen,
@@ -58,6 +59,7 @@ const SECTIONS: { title: string; items: Item[] }[] = [
     items: [
       { key: "purchase-orders", href: "/purchase-orders", label: "Purchase Orders", icon: ClipboardList },
       { key: "sales-orders", href: "/sales-orders", label: "Sales Orders", icon: ShoppingCart },
+      { key: "transport", href: "/transport", label: "Transport", icon: Route },
     ],
   },
   {
@@ -145,6 +147,7 @@ export function AppShell({
   roleLabel,
   initials,
   exceptionCount,
+  transportOverdue = 0,
   today,
   signOut,
   children,
@@ -155,6 +158,8 @@ export function AppShell({
   roleLabel: string;
   initials: string;
   exceptionCount: number;
+  /** Outbound trucks past their expected date and not marked unloaded. */
+  transportOverdue?: number;
   today: string;
   signOut: () => Promise<void>;
   children: React.ReactNode;
@@ -339,6 +344,17 @@ export function AppShell({
                 {exceptionCount > 0 && (
                   <span className="absolute -top-1.5 -right-1.5 grid min-w-4 place-items-center rounded-full bg-[#c08a24] px-1 text-[10px] font-bold text-white ring-2 ring-[#fbf6e8]">{exceptionCount}</span>
                 )}
+              </Link>
+            )}
+            {canOpen(access, "transport") && transportOverdue > 0 && (
+              <Link
+                href="/transport?tab=overdue"
+                className="relative grid size-9 place-items-center rounded-md border border-[#f2b8b8] bg-[#fdecec] text-[#a11a1a] hover:border-[#d10b0b]"
+                aria-label={`${transportOverdue} outbound truck${transportOverdue === 1 ? "" : "s"} overdue`}
+                title={`${transportOverdue} outbound truck${transportOverdue === 1 ? "" : "s"} past the expected date: check if unloaded`}
+              >
+                <Route className="size-4" />
+                <span className="absolute -top-1.5 -right-1.5 grid min-w-4 place-items-center rounded-full bg-[#d10b0b] px-1 text-[10px] font-bold text-white ring-2 ring-[#fbf6e8]">{transportOverdue}</span>
               </Link>
             )}
             {canOpen(access, "admin") && (
