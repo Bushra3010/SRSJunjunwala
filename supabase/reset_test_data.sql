@@ -62,6 +62,7 @@ delete from public.production_faults;
 delete from public.production_batches;
 
 delete from public.qc_inbound_po_alloc;
+delete from public.transport_trips;        -- one per posted sales dispatch
 delete from public.qc_outbound_lines;
 delete from public.qc_outbound;
 delete from public.qc_inbound_lines;
@@ -118,6 +119,7 @@ alter sequence public.lot_seq restart with 1;
 alter sequence public.tally_export_seq restart with 1;
 alter sequence public.labour_entry_seq restart with 1;
 alter sequence public.labour_payment_seq restart with 1;
+alter sequence public.transport_trip_seq restart with 1;
 delete from public.batch_counters;
 
 -- ---------------------------------------------------------------------
