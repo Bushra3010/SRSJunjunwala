@@ -64,6 +64,9 @@ export default async function AssignSaudaPage({ searchParams }: { searchParams: 
   // A truck already on a sauda that has since closed keeps it, but its line is no longer listed.
   const current = sel?.po_line_id ? lines.find((l) => l.line_id === sel.po_line_id) : undefined;
   const currentIds = (sel?.po_line_ids ?? (sel?.po_line_id ? [sel.po_line_id] : [])).filter((id) => lines.some((l) => l.line_id === id));
+  // A used-up PO (no vehicles or no quintals left) is not offered, unless this truck is already on it.
+  const usedUp = (l: SaudaLine) => (l.vehicle_type ? Number(l.vehicles_left ?? 0) <= 0 : Number(l.remaining_kg ?? 0) <= 0);
+  const offered = lines.filter((l) => !usedUp(l) || currentIds.includes(l.line_id));
 
   return (
     <>
@@ -140,7 +143,7 @@ export default async function AssignSaudaPage({ searchParams }: { searchParams: 
                 rst={sel.rst}
                 brokers={brokers ?? []}
                 varieties={varieties ?? []}
-                lines={lines}
+                lines={offered}
                 parties={(parties ?? []).map((p) => p.name)}
                 grossKg={sel.gross_kg}
                 allowanceKg={Number(allowance?.value ?? 1000)}

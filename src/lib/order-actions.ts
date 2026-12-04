@@ -6,6 +6,7 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { getPlantId } from "@/lib/auth";
 import { back, optStr, str } from "@/lib/actions";
+import { NEW_PARTY } from "@/lib/new-party";
 
 const Line = z.object({
   variety_id: z.guid({ error: "choose a variety" }),
@@ -19,10 +20,44 @@ const Line = z.object({
   kg_per_vehicle: z.coerce.number().positive({ error: "the estimate per vehicle must be more than 0" }).optional(),
 });
 
+/**
+ * A party typed in on the order form. The same name already in the list (case and spaces
+ * ignored) is reused, not added twice; a supplier who now also buys from us (or the other
+ * way round) becomes "both".
+ */
+async function newPartyId(supabase: Awaited<ReturnType<typeof createClient>>, kind: "purchase" | "sales", fd: FormData, base: string): Promise<string> {
+  const name = str(fd, "new_party_name").replace(/\s+/g, " ");
+  if (!name) back(`${base}/new`, { error: `Type the new ${kind === "purchase" ? "party" : "customer"}'s name` });
+  if (name.length > 120) back(`${base}/new`, { error: "The name is too long" });
+  const want = kind === "purchase" ? "supplier" : "customer";
+  // ilike without wildcards = case-insensitive equality; escape the wildcard characters.
+  const { data: found } = await supabase
+    .from("parties")
+    .select("id, kind, name")
+    .ilike("name", name.replace(/[\\%_]/g, (c) => `\\${c}`))
+    .order("active", { ascending: false })
+    .limit(1);
+  const hit = found?.[0];
+  if (hit) {
+    if (hit.kind !== want && hit.kind !== "both") {
+      const { error } = await supabase.from("parties").update({ kind: "both", active: true }).eq("id", hit.id);
+      if (error) back(`${base}/new`, { error });
+    }
+    return hit.id as string;
+  }
+  const { data, error } = await supabase
+    .from("parties")
+    .insert({ name, kind: want, phone: optStr(fd, "new_party_phone"), gstin: optStr(fd, "new_party_gstin")?.toUpperCase() ?? null })
+    .select("id")
+    .single();
+  if (error) back(`${base}/new`, { error });
+  return data!.id as string;
+}
+
 async function createOrder(kind: "purchase" | "sales", fd: FormData) {
   const base = kind === "purchase" ? "/purchase-orders" : "/sales-orders";
   // A purchase order may have no party yet (and no broker); it can be filled in later on the order.
-  const partyId = str(fd, "party_id") || null;
+  let partyId = str(fd, "party_id") || null;
   if (!partyId && kind === "sales") back(`${base}/new`, { error: "Choose a customer" });
 
   let raw: unknown;
@@ -38,6 +73,8 @@ async function createOrder(kind: "purchase" | "sales", fd: FormData) {
   }
 
   const supabase = await createClient();
+  // A new party typed in on the form is added (or found) only once the lines are valid.
+  if (partyId === NEW_PARTY) partyId = await newPartyId(supabase, kind, fd, base);
   const header =
     kind === "purchase"
       ? {

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import type { Option, Variety } from "@/lib/types";
+import { NEW_PARTY } from "@/lib/new-party";
 
 // Quantity is typed in quintals; the server still receives kilograms.
 // A purchase line may be booked as vehicles ("3 trali @2200"): type x count x estimated q each.
@@ -35,6 +36,7 @@ export function OrderForm({
   action: (fd: FormData) => Promise<void>;
 }) {
   const [lines, setLines] = useState<Line[]>([blank()]);
+  const [partyId, setPartyId] = useState("");
   const update = (i: number, patch: Partial<Line>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
   const totalQ = lines.reduce((s, l) => s + lineQ(l), 0);
   const value = lines.reduce((s, l) => s + lineQ(l) * (Number(l.rate_per_qtl) || 0), 0);
@@ -58,18 +60,38 @@ export function OrderForm({
     <form action={action} className="space-y-6 p-5">
       <input type="hidden" name="lines_json" value={JSON.stringify(payload)} />
       <div className="grid gap-4 sm:grid-cols-3">
-        <div>
+        <div className={partyId === NEW_PARTY ? "sm:col-span-3" : undefined}>
           <label className="label" htmlFor="party_id">{kind === "purchase" ? "Supplier (party)" : "Customer *"}</label>
-          <select id="party_id" name="party_id" className="input" required={kind !== "purchase"} defaultValue="">
+          <select id="party_id" name="party_id" className="input" required={kind !== "purchase"} value={partyId} onChange={(e) => setPartyId(e.target.value)}>
             <option value="" disabled={kind !== "purchase"}>
               {kind === "purchase" ? "Not known yet" : "Select"}
             </option>
+            <option value={NEW_PARTY}>+ Add a new {kind === "purchase" ? "party" : "customer"}</option>
             {parties.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
               </option>
             ))}
           </select>
+          {partyId === NEW_PARTY && (
+            <div className="mt-2 grid gap-3 rounded-lg border border-dashed border-[#c08a24] bg-[#fffaf0] p-3 sm:grid-cols-3">
+              <label className="label">
+                {kind === "purchase" ? "Party name" : "Customer name"} *
+                <input name="new_party_name" className="input mt-1" required maxLength={120} autoFocus placeholder={kind === "purchase" ? "e.g. Abhishek Trading Co" : "e.g. Om Shanti Traders"} />
+              </label>
+              <label className="label">
+                Phone
+                <input name="new_party_phone" className="input mt-1" inputMode="tel" maxLength={20} />
+              </label>
+              <label className="label">
+                GSTIN
+                <input name="new_party_gstin" className="input mt-1" maxLength={15} />
+              </label>
+              <p className="text-[12px] text-slate-500 sm:col-span-3">
+                Saved to the party list with the order. If the name is already in the list, that party is used instead of adding it twice.
+              </p>
+            </div>
+          )}
         </div>
         {kind === "purchase" && brokers && (
           <div>
