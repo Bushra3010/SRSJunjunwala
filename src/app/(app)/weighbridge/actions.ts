@@ -137,6 +137,17 @@ export async function revokeDevice(fd: FormData) {
 export async function assignSauda(fd: FormData) {
   const ticket = str(fd, "ticket_id");
   const here = `/weighbridge/assign?t=${ticket}`;
+  // A sale: the truck goes on the SO and becomes a sales truck (Sales QC).
+  if (str(fd, "kind") === "so") {
+    const soLine = str(fd, "so_line_id");
+    if (!/^[0-9a-f-]{36}$/.test(soLine)) back(here, { error: "Choose the SO" });
+    const supabase = await createClient();
+    const { error } = await supabase.rpc("set_ticket_sale", { p_ticket: ticket, p_so_line: soLine });
+    if (error) back(here, { error });
+    revalidatePath("/weighbridge");
+    revalidatePath("/sales-qc");
+    back("/weighbridge/assign", { notice: `RST ${str(fd, "rst")} is a sale on ${str(fd, "po_no")}. It goes to Sales QC next.` });
+  }
   // One or more POs, in the order they are filled.
   const poLines = fd.getAll("po_line_ids").map(String).filter((x) => /^[0-9a-f-]{36}$/.test(x));
   if (!poLines.length) back(here, { error: "Choose the PO" });

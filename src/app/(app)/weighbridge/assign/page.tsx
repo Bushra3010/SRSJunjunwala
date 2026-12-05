@@ -21,6 +21,8 @@ type Row = {
   tare_kg: number | null;
   weighed_at: string;
   status: string;
+  direction: "inbound" | "outbound";
+  so_line_id: string | null;
   broker_id: string | null;
   po_line_id: string | null;
   po_line_ids: string[] | null;
@@ -41,16 +43,16 @@ export default async function AssignSaudaPage({ searchParams }: { searchParams: 
   if (!hasRole(profile, TICKET_CAPTURERS)) redirect("/weighbridge");
 
   const since = new Date(Date.now() - 30 * 86400_000).toISOString();
-  const [{ data: trucks }, { data: saudas }, { data: brokers }, { data: varieties }, { data: parties }, { data: allowance }] = await Promise.all([
+  const [{ data: trucks }, { data: saudas }, { data: soSaudas }, { data: brokers }, { data: varieties }, { data: parties }, { data: allowance }] = await Promise.all([
     supabase
       .from("weighbridge_tickets")
-      .select("id, pid, rst, vehicle_no, vehicle_type, gross_kg, tare_kg, weighed_at, status, broker_id, po_line_id, po_line_ids, capture_method, parties(name), brokers(name), weighbridge_devices(name)")
-      .eq("direction", "inbound")
+      .select("id, pid, rst, vehicle_no, vehicle_type, gross_kg, tare_kg, weighed_at, status, direction, so_line_id, broker_id, po_line_id, po_line_ids, capture_method, parties(name), brokers(name), weighbridge_devices(name)")
       .in("status", ["awaiting_qc", "qc_in_progress", "submitted"])
       .gte("weighed_at", since)
       .order("weighed_at", { ascending: false })
       .limit(150),
     supabase.rpc("weighbridge_open_saudas", { p_direction: "inbound" }),
+    supabase.rpc("weighbridge_open_saudas", { p_direction: "outbound" }),
     supabase.from("brokers").select("id, name").eq("active", true).order("name"),
     supabase.from("varieties").select("id, name").eq("active", true).order("name"),
     supabase.from("parties").select("name").eq("active", true).in("kind", ["supplier", "both"]).order("name"),
@@ -58,7 +60,10 @@ export default async function AssignSaudaPage({ searchParams }: { searchParams: 
   ]);
   const rows = (trucks ?? []) as unknown as Row[];
   const lines = (saudas ?? []) as SaudaLine[];
-  const waiting = rows.filter((r) => !r.po_line_id);
+  const soLines = (soSaudas ?? []) as SaudaLine[];
+  // Purchase trucks wait for a PO, sales trucks for an SO.
+  const hasSauda = (r: Row) => !!(r.po_line_id || r.so_line_id);
+  const waiting = rows.filter((r) => !hasSauda(r));
   const list = sp.all ? rows : waiting;
   const sel = rows.find((r) => r.id === sp.t) ?? (sp.t ? undefined : waiting[0]);
   // A truck already on a sauda that has since closed keeps it, but its line is no longer listed.
@@ -67,12 +72,15 @@ export default async function AssignSaudaPage({ searchParams }: { searchParams: 
   // A used-up PO (no vehicles or no quintals left) is not offered, unless this truck is already on it.
   const usedUp = (l: SaudaLine) => (l.vehicle_type ? Number(l.vehicles_left ?? 0) <= 0 : Number(l.remaining_kg ?? 0) <= 0);
   const offered = lines.filter((l) => !usedUp(l) || currentIds.includes(l.line_id));
+  const currentSo = sel?.so_line_id ? soLines.find((l) => l.line_id === sel.so_line_id) : undefined;
+  const offeredSo = soLines.filter((l) => Number(l.remaining_kg ?? 0) > 0 || l.line_id === sel?.so_line_id);
+  const isSale = sel?.direction === "outbound";
 
   return (
     <>
       <PageHeader
         title="Assign sauda"
-        description="Every truck the weighbridge sends in appears here. Pick the RST, the broker and the variety, then the PO, and submit. QC follows."
+        description="Every truck the weighbridge sends in appears here. Pick the RST, say whether it is a purchase (PO) or a sale (SO), pick the sauda and submit. QC follows."
         crumbs={[{ label: "Weighbridge", href: "/weighbridge" }]}
       />
       <Flash error={sp.error} notice={sp.notice} />
@@ -90,7 +98,7 @@ export default async function AssignSaudaPage({ searchParams }: { searchParams: 
           }
         >
           {list.length === 0 ? (
-            <Empty>{sp.all ? "No purchase trucks in the last 30 days." : "No truck is waiting for a sauda."}</Empty>
+            <Empty>{sp.all ? "No trucks in the last 30 days." : "No truck is waiting for a sauda."}</Empty>
           ) : (
             <ul className="max-h-[70vh] divide-y divide-line overflow-y-auto">
               {list.map((r) => (
@@ -109,7 +117,13 @@ export default async function AssignSaudaPage({ searchParams }: { searchParams: 
                         {wt(r.gross_kg ?? r.tare_kg)} · {dateTime(r.weighed_at)}
                       </span>
                     </span>
-                    {r.po_line_id ? <Badge tone="green">Sauda set</Badge> : <Badge tone="amber">Waiting</Badge>}
+                    {r.so_line_id ? (
+                      <Badge tone="green">SO set</Badge>
+                    ) : r.po_line_id ? (
+                      <Badge tone="green">PO set</Badge>
+                    ) : (
+                      <Badge tone="amber">Waiting</Badge>
+                    )}
                   </Link>
                 </li>
               ))}
@@ -121,13 +135,13 @@ export default async function AssignSaudaPage({ searchParams }: { searchParams: 
           <Card tone="#c08a24" title={`RST ${sel.rst} · ${sel.vehicle_no}`}>
             <div className="space-y-5 p-4">
               <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-                <Field label="Gross">{wt(sel.gross_kg)}</Field>
-                <Field label="Tare">{wt(sel.tare_kg)}</Field>
+                <Field label={isSale ? "Loaded (gross)" : "Gross"}>{wt(sel.gross_kg)}</Field>
+                <Field label={isSale ? "Empty (tare)" : "Tare"}>{wt(sel.tare_kg)}</Field>
                 <Field label="Weighed">{dateTime(sel.weighed_at)}</Field>
                 <Field label="From">{sel.weighbridge_devices?.name ?? (sel.capture_method === "manual" ? "Typed in" : "Weighbridge")}</Field>
-                {sel.po_line_id && (
+                {hasSauda(sel) && (
                   <>
-                    <Field label="Party">{sel.parties?.name ?? "Not known yet"}</Field>
+                    <Field label={isSale ? "Customer" : "Party"}>{sel.parties?.name ?? "Not known yet"}</Field>
                     <Field label="Broker">{sel.brokers?.name ?? "No broker"}</Field>
                   </>
                 )}
@@ -144,12 +158,15 @@ export default async function AssignSaudaPage({ searchParams }: { searchParams: 
                 brokers={brokers ?? []}
                 varieties={varieties ?? []}
                 lines={offered}
+                soLines={offeredSo}
                 parties={(parties ?? []).map((p) => p.name)}
-                grossKg={sel.gross_kg}
+                grossKg={sel.gross_kg ?? sel.tare_kg}
                 allowanceKg={Number(allowance?.value ?? 1000)}
                 initial={{
-                  broker_id: sel.broker_id ?? "",
-                  variety_id: current?.variety_id ?? "",
+                  kind: isSale ? "so" : "po",
+                  so_line_id: currentSo?.line_id ?? "",
+                  broker_id: isSale ? "" : (sel.broker_id ?? ""),
+                  variety_id: (isSale ? currentSo?.variety_id : current?.variety_id) ?? "",
                   po_line_ids: current ? currentIds : [],
                   party: current && !current.party ? (sel.parties?.name ?? "") : "",
                 }}

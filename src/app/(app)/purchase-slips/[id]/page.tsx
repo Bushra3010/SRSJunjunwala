@@ -325,7 +325,7 @@ export default async function SlipPage({ params, searchParams }: { params: Promi
                         ))}
                       </select>
                       <button className="btn-secondary w-full">Move to this PO</button>
-                      <p>The rate and amount follow the new PO; the deduction then waits for your approval again if it is a vehicle PO.</p>
+                      <p>The rate and amount follow the new PO, and the PO balances update at once.</p>
                     </form>
                   </details>
                 )}

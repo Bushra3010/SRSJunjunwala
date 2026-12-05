@@ -1633,8 +1633,9 @@ async function main() {
       (await as(users.foreman, (tx) => all(tx, "select * from public.qc_inbound_po_alloc"))).length === 0);
   }
 
-  console.log("\nPOs by vehicle (\"3 trali @2200\"): one vehicle and its estimate off the PO; accountant approves");
+  console.log("\nPOs by vehicle (\"3 trali @2200\"): one vehicle and its estimate off the PO (approval switched on for these checks)");
   {
+    await db.query("update public.calc_settings set value = 1 where key = 'po_deduction_approval'");
     const v = (await one(db, "select id from public.varieties where code = 'HYB'")).id;
     const loc = (await one(db, "select id from public.locations where code = 'SFDJ'")).id;
     const ann = (await one(db, "select id from public.parties where name = 'Annapurna Trading Co'")).id;
@@ -1726,6 +1727,22 @@ async function main() {
     check("the accountant's 'move to' list shows open POs of the variety, with vehicles or quintals left",
       ch(trali.id)?.vehicles_left === 2 && ch(trala.id)?.vehicles_left === 0 && ch(wpo.id)?.vehicle_type === null && Number(ch(wpo.id)?.remaining_kg) === 29000,
       JSON.stringify(choices.filter((c) => [trali.id, trala.id, wpo.id].includes(c.po_line_id))));
+
+    // Client, 5 Dec: no approval after QC posting (the default).
+    await db.query("update public.calc_settings set value = 0 where key = 'po_deduction_approval'");
+    const t5 = await truck(9200, [trali.id]);
+    check("approval off (default): the trali comes off the PO when QC posts, nothing waits",
+      t5.alloc.length === 1 && t5.alloc[0].veh === 1 && t5.alloc[0].po === 9000 && !t5.alloc[0].wait, JSON.stringify(t5.alloc));
+    b = await bal(trali.id);
+    check("…the PO shows 1 of 3 trali left and nothing awaiting the accountant", b.vehicles_used === 2 && b.awaiting_approval === 0, JSON.stringify(b));
+    check("…the slip is not in the PO check list", !(await as(users.accountant, (tx) => all(tx, "select * from public.slips_awaiting_po_check() x"))).some((r) => Object.values(r)[0] === t5.qid));
+    let fin = "";
+    try {
+      await db.query("begin");
+      await db.query("select set_config('app.via_rpc', 'on', true)");
+      await db.query("update public.purchase_slips set status = 'final' where id = $1", [t5.slip.id]);
+    } catch (e) { fin = e.message; } finally { await db.query("rollback"); }
+    check("…and its slip can be approved straight away", fin === "", fin);
   }
 
   console.log("\nGross weight -> Assign sauda -> only then QC (client video, 3 Dec)");
@@ -1778,6 +1795,65 @@ async function main() {
     const second = await api("wb_api_update_ticket", sha(KEY), "FLOW-2", JSON.stringify({ second_weight_kg: 7000 }));
     check("the machine's second weight lands on its own ticket, not the typed one with the same RST",
       second.result === "completed" && second.ticket.vehicle_no === "UP41T7395" && Number(second.ticket.net_kg) === 12640, JSON.stringify(second.ticket));
+  }
+
+  console.log("\nAssign sauda: the operator picks PO or SO (client, 5 Dec)");
+  {
+    const v = (await one(db, "select id from public.varieties where code = 'HYB'")).id;
+    const cust = (await one(db, "select id from public.parties where name = 'Sunrise Exports'")).id;
+    const ann = (await one(db, "select id from public.parties where name = 'Annapurna Trading Co'")).id;
+    const sol = await as(users.commercial, async (tx) => {
+      const s = await one(tx, "insert into public.sales_orders (plant_id, customer_id) values ($1, $2) returning id, so_no", [PLANT, cust]);
+      return { ...(await one(tx, "insert into public.so_lines (so_id, line_no, variety_id, ordered_kg, rate_per_qtl) values ($1, 1, $2, 30000, 3100) returning id", [s.id, v])), so_no: s.so_no };
+    });
+    const pol = await as(users.commercial, async (tx) => {
+      const p = await one(tx, "insert into public.purchase_orders (plant_id, supplier_id) values ($1, $2) returning id", [PLANT, ann]);
+      return (await one(tx, "insert into public.po_lines (po_id, line_no, variety_id, ordered_kg, rate_per_qtl) values ($1, 1, $2, 50000, 2225) returning id", [p.id, v])).id;
+    });
+    const sha = (k) => createHash("sha256").update(k).digest("hex");
+    const KEY = "srswb_so_" + randomUUID().replaceAll("-", "");
+    await as(users.admin, (tx) => tx.query("select public.wb_device_create('Kanta SO', $1, 'srswb_so')", [sha(KEY)]));
+    const api = (fn, ...args) => one(db, `select public.${fn}(${args.map((_, i) => "$" + (i + 1)).join(", ")}) as r`, args).then((x) => x.r);
+    // The machine sends no direction: the empty sales lorry arrives as a purchase with its one weight as gross.
+    await api("wb_api_create_ticket", sha(KEY), JSON.stringify({ rst: 99701, vehicle_no: "HR55AB1234", direction: "inbound", gross_kg: 9000, ticket_ref: "SO-FLOW-1" }));
+    const tk = await one(db, "select id from public.weighbridge_tickets where ticket_ref = 'SO-FLOW-1'");
+    const outList = await as(users.weighbridge_operator, (tx) => all(tx, "select * from public.weighbridge_open_saudas('outbound')"));
+    const mine = outList.find((l) => l.line_id === sol.id);
+    check("the SO list at the weighbridge shows open SOs with what is left", mine?.order_no === sol.so_no && Number(mine.remaining_kg) === 30000, JSON.stringify(mine));
+    await as(users.weighbridge_operator, (tx) => tx.query("select public.set_ticket_saudas($1, null, null, $2::uuid[])", [tk.id, [pol]]));
+    await as(users.weighbridge_operator, (tx) => tx.query("select public.set_ticket_sale($1, $2)", [tk.id, sol.id]));
+    let t = await one(db, "select direction::text, gross_kg, tare_kg, so_line_id, po_line_id, po_line_ids, party_id from public.weighbridge_tickets where id = $1", [tk.id]);
+    check("choosing an SO makes it a sales truck: the first weight is its empty weight (tare), the PO is taken off, the customer is set",
+      t.direction === "outbound" && t.gross_kg === null && Number(t.tare_kg) === 9000 && t.so_line_id === sol.id && t.po_line_id === null && t.po_line_ids === null && t.party_id === cust,
+      JSON.stringify(t));
+    check("…it leaves the purchase QC list", (await as(users.qc_unloading, (tx) => all(tx, "select * from public.purchase_qc_search('99701')"))).length === 0);
+    const sq = await as(users.qc_loading, (tx) => all(tx, "select * from public.sales_qc_search('99701')"));
+    check("…and shows in Sales QC with its SO", sq.length === 1 && sq[0].so_no === sol.so_no && sq[0].party === "Sunrise Exports", JSON.stringify(sq));
+
+    // Back to a purchase, then a sale again.
+    await as(users.weighbridge_operator, (tx) => tx.query("select public.set_ticket_saudas($1, null, null, $2::uuid[])", [tk.id, [pol]]));
+    t = await one(db, "select direction::text, gross_kg, tare_kg, so_line_id, po_line_id from public.weighbridge_tickets where id = $1", [tk.id]);
+    check("choosing a PO again makes it a purchase truck: the weight is the gross again, the SO is taken off",
+      t.direction === "inbound" && Number(t.gross_kg) === 9000 && t.tare_kg === null && t.so_line_id === null && t.po_line_id === pol, JSON.stringify(t));
+    await as(users.weighbridge_operator, (tx) => tx.query("select public.set_ticket_sale($1, $2)", [tk.id, sol.id]));
+
+    const qo = (await as(users.qc_loading, (tx) => one(tx, "select public.start_qc_outbound($1) as id", [tk.id]))).id;
+    check("Sales QC starts on it", !!qo);
+    await expectError("once Sales QC has started it cannot be turned back into a purchase", users.weighbridge_operator,
+      (tx) => tx.query("select public.set_ticket_saudas($1, null, null, $2::uuid[])", [tk.id, [pol]]), /Sales QC has already started/);
+    // The loaded lorry is weighed: the second weight is the gross.
+    const r = await api("wb_api_update_ticket", sha(KEY), "SO-FLOW-1", JSON.stringify({ second_weight_kg: 39000 }));
+    check("the loaded weight completes the sales ticket: net 300 q", r.result === "completed" && Number(r.ticket.gross_kg) === 39000 && Number(r.ticket.net_kg) === 30000, JSON.stringify(r));
+
+    // A purchase truck already in Purchase QC cannot be made a sale.
+    await api("wb_api_create_ticket", sha(KEY), JSON.stringify({ rst: 99702, vehicle_no: "UP41AX0002", direction: "inbound", gross_kg: 21000, ticket_ref: "SO-FLOW-2" }));
+    const tk2 = await one(db, "select id from public.weighbridge_tickets where ticket_ref = 'SO-FLOW-2'");
+    await as(users.weighbridge_operator, (tx) => tx.query("select public.set_ticket_saudas($1, null, null, $2::uuid[])", [tk2.id, [pol]]));
+    await as(users.qc_unloading, (tx) => tx.query("select public.start_qc_inbound($1)", [tk2.id]));
+    await expectError("a truck already in Purchase QC cannot be made a sale", users.weighbridge_operator,
+      (tx) => tx.query("select public.set_ticket_sale($1, $2)", [tk2.id, sol.id]), /Purchase QC has already started/);
+    await expectError("only the weighbridge / admin / management choose it", users.qc_loading,
+      (tx) => tx.query("select public.set_ticket_sale($1, $2)", [tk.id, sol.id]), /./);
   }
 
   console.log("\nTransport: every sales dispatch is tracked to its destination");

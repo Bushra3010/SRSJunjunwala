@@ -8,6 +8,7 @@ export type SaudaLine = {
   order_no: string;
   party: string | null;
   broker_id: string | null;
+  broker?: string | null;
   variety_id: string;
   variety: string;
   ordered_kg: number;
@@ -22,11 +23,11 @@ type Opt = { id: string; name: string };
 const q = (kg: number | null | undefined) =>
   kg == null ? "—" : `${(Number(kg) / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} q`;
 
-function Submit({ disabled }: { disabled: boolean }) {
+function Submit({ disabled, sale }: { disabled: boolean; sale: boolean }) {
   const { pending } = useFormStatus();
   return (
     <button className="btn-primary min-h-11 w-full text-[15px]" disabled={disabled || pending}>
-      {pending ? "Saving…" : "Submit — send to QC"}
+      {pending ? "Saving…" : sale ? "Submit — send to Sales QC" : "Submit — send to QC"}
     </button>
   );
 }
@@ -41,6 +42,7 @@ export function AssignForm({
   brokers,
   varieties,
   lines,
+  soLines,
   parties,
   grossKg,
   allowanceKg,
@@ -52,10 +54,12 @@ export function AssignForm({
   brokers: Opt[];
   varieties: Opt[];
   lines: SaudaLine[];
+  /** Open sales orders, for a truck that is a sale. */
+  soLines: SaudaLine[];
   parties: string[];
   grossKg: number | null;
   allowanceKg: number;
-  initial: { broker_id: string; variety_id: string; po_line_ids: string[]; party: string };
+  initial: { kind: "po" | "so"; broker_id: string; variety_id: string; po_line_ids: string[]; so_line_id: string; party: string };
   action: (fd: FormData) => Promise<void>;
 }) {
   // "" = not chosen yet, "none" = no broker (no brokerage on the slip).
@@ -63,6 +67,11 @@ export function AssignForm({
   const [variety, setVariety] = useState(initial.variety_id);
   const [picked, setPicked] = useState<string[]>(initial.po_line_ids);
   const [party, setParty] = useState(initial.party);
+  // Purchase (PO) or sale (SO): the machine sends every truck as a purchase, the operator says which it is.
+  const [kind, setKind] = useState<"po" | "so">(initial.kind);
+  const [soLine, setSoLine] = useState(initial.so_line_id);
+  const soMatches = useMemo(() => (variety ? soLines.filter((l) => l.variety_id === variety) : []), [soLines, variety]);
+  const so = soMatches.find((l) => l.line_id === soLine);
 
   const matches = useMemo(
     () =>
@@ -85,15 +94,117 @@ export function AssignForm({
     <form action={action} className="space-y-5">
       <input type="hidden" name="ticket_id" value={ticketId} />
       <input type="hidden" name="rst" value={rst} />
-      <input type="hidden" name="broker_id" value={broker === "none" ? "" : broker} />
-      {chosen.map((l) => (
-        <input key={l.line_id} type="hidden" name="po_line_ids" value={l.line_id} />
-      ))}
-      <input type="hidden" name="po_no" value={chosen.map((l) => l.order_no).join(" + ")} />
+      <input type="hidden" name="kind" value={kind} />
+      {kind === "so" ? (
+        <>
+          <input type="hidden" name="so_line_id" value={so?.line_id ?? ""} />
+          <input type="hidden" name="po_no" value={so?.order_no ?? ""} />
+        </>
+      ) : (
+        <>
+          <input type="hidden" name="broker_id" value={broker === "none" ? "" : broker} />
+          {chosen.map((l) => (
+            <input key={l.line_id} type="hidden" name="po_line_ids" value={l.line_id} />
+          ))}
+          <input type="hidden" name="po_no" value={chosen.map((l) => l.order_no).join(" + ")} />
+        </>
+      )}
 
+      <fieldset>
+        <legend className="label">2. Purchase or sale?</legend>
+        <div className="mt-1 grid grid-cols-2 gap-2" role="radiogroup">
+          {(
+            [
+              ["po", "Purchase (PO)", "Paddy coming in"],
+              ["so", "Sale (SO)", "Lorry going out to load"],
+            ] as const
+          ).map(([k, label, hint]) => (
+            <label
+              key={k}
+              className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border-2 border-line p-3 has-[:checked]:border-[#1f6b32] has-[:checked]:bg-[#f1faf4]"
+            >
+              <input
+                type="radio"
+                name="kind_pick"
+                checked={kind === k}
+                onChange={() => {
+                  setKind(k);
+                  reset();
+                  setSoLine("");
+                }}
+                className="size-4 accent-[#1f6b32]"
+              />
+              <span>
+                <span className="block font-bold text-ink">{label}</span>
+                <span className="block text-[12px] font-normal text-muted">{hint}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
+      {kind === "so" ? (
+        <>
+          <label className="label block">
+            3. Variety
+            <select
+              className="input mt-1 min-h-11"
+              value={variety}
+              onChange={(e) => {
+                setVariety(e.target.value);
+                setSoLine("");
+              }}
+            >
+              <option value="">Choose…</option>
+              {varieties.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <fieldset>
+            <legend className="label">4. Sales order (sauda)</legend>
+            {!variety ? (
+              <p className="rounded-lg bg-canvas p-3 text-[13px] text-muted">Choose the variety to see its open SOs.</p>
+            ) : soMatches.length === 0 ? (
+              <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[13px] text-amber-900">
+                No open SO for this variety. Ask commercial to make the SO, then come back.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {soMatches.map((l) => (
+                  <label
+                    key={l.line_id}
+                    className="flex cursor-pointer items-center gap-3 rounded-lg border-2 border-line p-3 has-[:checked]:border-[#1f6b32] has-[:checked]:bg-[#f1faf4]"
+                  >
+                    <input type="radio" name="so_pick" checked={soLine === l.line_id} onChange={() => setSoLine(l.line_id)} className="size-4 accent-[#1f6b32]" aria-label={`Use ${l.order_no}`} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-bold text-ink">{l.order_no}</span>
+                      <span className="block text-[13px] text-muted">
+                        {l.party ?? "Customer not set"} · {l.variety}
+                        {l.broker ? ` · ${l.broker}` : ""}
+                      </span>
+                    </span>
+                    <span className="text-right text-[12px] tabular-nums text-muted">
+                      Left <b className={Number(l.remaining_kg ?? 0) <= 0 ? "text-danger" : "text-ink"}>{q(l.remaining_kg)}</b>
+                      <span className="block">of {q(l.ordered_kg)}</span>
+                    </span>
+                  </label>
+                ))}
+                <p className="rounded-lg bg-canvas p-3 text-[12px] text-muted">
+                  This truck becomes a sales truck: its first weight{grossKg != null ? ` (${q(grossKg)})` : ""} is taken as the empty weight, and the
+                  weight after loading completes it. It goes to Sales QC with this SO.
+                </p>
+              </div>
+            )}
+          </fieldset>
+        </>
+      ) : (
+      <>
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="label">
-          2. Broker
+          3. Broker
           <select
             className="input mt-1 min-h-11"
             value={broker}
@@ -112,7 +223,7 @@ export function AssignForm({
           </select>
         </label>
         <label className="label">
-          3. Variety
+          4. Variety
           <select
             className="input mt-1 min-h-11"
             value={variety}
@@ -132,7 +243,7 @@ export function AssignForm({
       </div>
 
       <fieldset>
-        <legend className="label">4. Purchase order (sauda)</legend>
+        <legend className="label">5. Purchase order (sauda)</legend>
         {!broker || !variety ? (
           <p className="rounded-lg bg-canvas p-3 text-[13px] text-muted">Choose the broker and the variety to see their open POs.</p>
         ) : matches.length === 0 ? (
@@ -192,7 +303,7 @@ export function AssignForm({
                 </p>
                 <p className="mt-1 text-[12px] text-muted">
                   {chosen[0]?.vehicle_type
-                    ? `${chosen[0].order_no} is booked by ${chosen[0].vehicle_type}: this truck takes one ${chosen[0].vehicle_type} off it, whatever it weighs; the accountant approves it.`
+                    ? `${chosen[0].order_no} is booked by ${chosen[0].vehicle_type}: this truck takes one ${chosen[0].vehicle_type} off it, whatever it weighs.`
                     : `Up to ${q(allowanceKg)} over the last PO is charged at the same rate. More than that, the slip goes to accounts flagged.`}
                 </p>
               </div>
@@ -209,7 +320,7 @@ export function AssignForm({
       {first && (
         <div>
           <label className="label" htmlFor="party_name">
-            5. Party <span className="font-normal text-muted">(optional)</span>
+            6. Party <span className="font-normal text-muted">(optional)</span>
           </label>
           {poParty ? (
             <p className="mt-1 rounded-lg bg-canvas p-3 text-[13px] text-ink">
@@ -240,7 +351,10 @@ export function AssignForm({
         </div>
       )}
 
-      <Submit disabled={!first || !!otherParty} />
+      </>
+      )}
+
+      <Submit sale={kind === "so"} disabled={kind === "so" ? !so : !first || !!otherParty} />
     </form>
   );
 }

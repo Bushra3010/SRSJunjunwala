@@ -45,7 +45,7 @@ export default async function SalesQcPage({ searchParams }: { searchParams: Prom
     if (!qc) {
       body = <p className="rounded-2xl bg-white p-4 text-[15px]">This sales entry was not found.</p>;
     } else {
-      const t = qc.weighbridge_tickets as Hit & { id: string; status: string };
+      const t = qc.weighbridge_tickets as Hit & { id: string; status: string; so_line_id: string | null };
       const editable = qc.status === "draft" && (qc.qc_user === profile.id || hasRole(profile, ["admin", "qc_head"]));
       const { data: line } = await supabase.from("qc_outbound_lines").select("*").eq("qc_id", qc.id).order("line_no").limit(1).maybeSingle();
       const { data: details } = await supabase.rpc("dispatch_loading_details", { p_qc: qc.id });
@@ -96,7 +96,8 @@ export default async function SalesQcPage({ searchParams }: { searchParams: Prom
             locations={locations.data ?? []}
             ticketNetKg={t.net_kg == null ? null : Number(t.net_kg)}
             initial={{
-              so_line_id: line?.so_line_id ?? "",
+              // The SO picked at the weighbridge (Assign sauda) is filled in.
+              so_line_id: line?.so_line_id ?? t.so_line_id ?? "",
               location_id: qc.location_id ?? "",
               driver_name: qc.driver_name ?? "",
               driver_phone: qc.driver_phone ?? "",

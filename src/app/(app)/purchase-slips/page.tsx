@@ -109,7 +109,8 @@ export default async function SlipsPage({ searchParams }: { searchParams: Promis
           tabs={[
             { key: "all", label: "All", href: href("all") },
             { key: "pending", label: "Khad pending", href: href("pending") },
-            { key: "pocheck", label: "PO check", href: href("pocheck") },
+            // Only when the PO deduction approval is switched on (setting po_deduction_approval) and something waits.
+            ...(poCheck.size > 0 || tab === "pocheck" ? [{ key: "pocheck", label: "PO check", href: href("pocheck") }] : []),
             { key: "flagged", label: "Flagged", href: href("flagged") },
             { key: "draft", label: "Draft", href: href("draft") },
             { key: "final", label: "Final (to pay)", href: href("final") },
