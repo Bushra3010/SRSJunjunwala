@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // SRS Factory ERP on Cloudflare Workers, built with OpenNext (npm run cf:build / cf:deploy).
+  // Server secrets (SUPABASE_SERVICE_ROLE_KEY …) are set with `wrangler secret put`, never in this file.
+  "name": "srs-factory-erp",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "services": [
+    {
+      "binding": "WORKER_SELF_REFERENCE",
+      "service": "srs-factory-erp"
+    }
+  ],
+  "observability": {
+    "enabled": true
+  }
+}

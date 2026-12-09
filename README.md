@@ -87,3 +87,15 @@ Manual sending (opens WhatsApp with the slip text and link) works without setup.
 The weighbridge software can push weighings straight to the ERP (`/api/weighbridge/v1/tickets`, `.../tickets/{id}`,
 `.../live`). One API key per machine, created by the admin under Weighbridge → Machines (API); only its hash is stored.
 Contract for the vendor: [docs/WEIGHBRIDGE_PUSH_API.md](docs/WEIGHBRIDGE_PUSH_API.md). Needs `SUPABASE_SERVICE_ROLE_KEY` on the server.
+
+## Hosting: Cloudflare Workers (since 9 Dec 2026)
+
+The app runs on Cloudflare Workers through OpenNext (`@opennextjs/cloudflare`), in the Cloudflare account
+srs.overseas.up@gmail.com: **https://srs-factory-erp.srs-factory-erp.workers.dev**. Vercel's settings are left in place.
+
+- Build and deploy: `npm run cf:deploy` (or `cf:build`, then `npx opennextjs-cloudflare deploy`). Wrangler needs **Node 22+**.
+- Local check of the Cloudflare build: `npm run cf:preview` (http://localhost:8787).
+- Server secrets live on Cloudflare (`npx wrangler secret put NAME` / `secret bulk file.json`):
+  `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` (+ optional WhatsApp / weighbridge ones).
+  `NEXT_PUBLIC_*` values are also read from `.env.local` at build time.
+- Worker size is about 2.5 MB compressed; the free plan allows 3 MB, the $5/month plan 10 MB.

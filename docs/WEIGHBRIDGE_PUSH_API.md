@@ -12,7 +12,7 @@ Your weighbridge software sends each weighing to our ERP over HTTPS:
 | 3 | View tickets (with filters) | `GET /api/weighbridge/v1/tickets` · `GET /api/weighbridge/v1/tickets/{id}` |
 | 4 | Live scale reading (optional) | `POST /api/weighbridge/v1/live` |
 
-**Base URL:** `https://srs-factory-erp.vercel.app`
+**Base URL:** `https://srs-factory-erp.srs-factory-erp.workers.dev`
 
 ---
 
@@ -99,7 +99,7 @@ Every endpoint returns tickets like this:
 | `unit` | string | no | `kg` (default), `quintal`, `tonne` |
 
 ```bash
-curl -X POST https://srs-factory-erp.vercel.app/api/weighbridge/v1/tickets \
+curl -X POST https://srs-factory-erp.srs-factory-erp.workers.dev/api/weighbridge/v1/tickets \
   -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
   -d '{"rst": 139, "vehicle_no": "UP 32 AB 4401", "vehicle_type": "Truck",
        "direction": "inbound", "gross_kg": 16540,
@@ -126,7 +126,7 @@ Same `ticket_ref` again → `200` with `"result": "exists"` and the same ticket.
 | `unit` | string | no | `kg` (default), `quintal`, `tonne` |
 
 ```bash
-curl -X PUT https://srs-factory-erp.vercel.app/api/weighbridge/v1/tickets/K1-000139 \
+curl -X PUT https://srs-factory-erp.srs-factory-erp.workers.dev/api/weighbridge/v1/tickets/K1-000139 \
   -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
   -d '{"second_weight_kg": 5530}'
 ```
@@ -155,7 +155,7 @@ curl -X PUT https://srs-factory-erp.vercel.app/api/weighbridge/v1/tickets/K1-000
 | `limit`, `offset` | `50`, `0` | Paging. `limit` is at most 200 (default 50) |
 
 ```bash
-curl "https://srs-factory-erp.vercel.app/api/weighbridge/v1/tickets?pending=true&from=2026-11-23" \
+curl "https://srs-factory-erp.srs-factory-erp.workers.dev/api/weighbridge/v1/tickets?pending=true&from=2026-11-23" \
   -H "Authorization: Bearer $KEY"
 ```
 
@@ -179,7 +179,7 @@ Sends the scale's current reading so the operator sees it live on the ERP's capt
 | `unit` | string | no | `kg` (default), `quintal`, `tonne` |
 
 ```bash
-curl -X POST https://srs-factory-erp.vercel.app/api/weighbridge/v1/live \
+curl -X POST https://srs-factory-erp.srs-factory-erp.workers.dev/api/weighbridge/v1/live \
   -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
   -d '{"weight_kg": 16540, "stable": true}'
 ```
@@ -193,7 +193,7 @@ Send it every 1–2 seconds while a truck is on the scale, or only when the read
 For a **purchase (inbound)** truck, the result of the ERP's unloading QC, to print on the weighbridge slip as the supplier's receiving note. `{id}` is your `ticket_ref`, the PID or the ERP id. Call it when you print the second-weight slip.
 
 ```bash
-curl https://srs-factory-erp.vercel.app/api/weighbridge/v1/tickets/K1-000139/receiving \
+curl https://srs-factory-erp.srs-factory-erp.workers.dev/api/weighbridge/v1/tickets/K1-000139/receiving \
   -H "Authorization: Bearer $KEY"
 ```
 

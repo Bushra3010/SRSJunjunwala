@@ -9,7 +9,10 @@
     "lint": "eslint",
     "db:verify": "node scripts/verify-db.mjs",
     "typecheck": "tsc --noEmit",
-    "user:create": "node --env-file=.env.local scripts/create-user.mjs"
+    "user:create": "node --env-file=.env.local scripts/create-user.mjs",
+    "cf:build": "opennextjs-cloudflare build",
+    "cf:preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
+    "cf:deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy"
   },
   "dependencies": {
     "@supabase/ssr": "^0.7.0",
@@ -25,6 +28,7 @@
   "devDependencies": {
     "@electric-sql/pglite": "^0.3.10",
     "@eslint/eslintrc": "^3",
+    "@opennextjs/cloudflare": "^1.20.20",
     "@tailwindcss/postcss": "^4.1.13",
     "@types/node": "^20",
     "@types/react": "^19",
@@ -32,6 +36,7 @@
     "eslint": "^9",
     "eslint-config-next": "^15.5.29",
     "tailwindcss": "^4.1.13",
-    "typescript": "^5"
+    "typescript": "^5",
+    "wrangler": "^4.172.1"
   }
 }
