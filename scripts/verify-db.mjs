@@ -1513,10 +1513,21 @@ async function main() {
       r.final === true && Number(r.moisture_pct) === 17.5 && r.bag_status === "returned" && r.bags_total === 400 && r.bags_accepted === 390 && r.bags_rejected === 6 && r.bags_returned === 4, JSON.stringify(r));
     check("the claim is sent: ₹25 per quintal, reason Discolour", r.claim?.basis === "per_qtl" && Number(r.claim.rate_per_qtl) === 25 && r.claim.reason === "Discolour", JSON.stringify(r.claim));
 
+    // The same block now rides on every ticket the API returns (get and list).
+    const got = (await api("wb_api_get_ticket", sha(KEY), "RCV-1")).ticket;
+    check("GET ticket carries receiving: moisture 17.5, bags returned, 390 accepted / 6 rejected",
+      got.receiving?.final === true && Number(got.receiving.moisture_pct) === 17.5 && got.receiving.bag_status === "returned" && got.receiving.bags_accepted === 390 && got.receiving.bags_rejected === 6, JSON.stringify(got.receiving));
+    const listed = (await api("wb_api_list_tickets", sha(KEY), JSON.stringify({ ticket_ref: "RCV-1" }))).tickets[0];
+    check("ticket list carries the same receiving block as /receiving", JSON.stringify(listed?.receiving) === JSON.stringify(r), JSON.stringify(listed?.receiving));
+
     await api("wb_api_create_ticket", sha(KEY), JSON.stringify({ rst: 9902, vehicle_no: "UP32RC9902", direction: "outbound", tare_kg: 9000, ticket_ref: "RCV-2" }));
     let msg = "";
     try { await api("wb_api_ticket_receiving", sha(KEY), "RCV-2"); } catch (e) { msg = e.message; }
     check("a sales truck has no receiving details (validation error)", /VALIDATION: receiving details are for purchase/.test(msg), msg);
+    const sale = (await api("wb_api_get_ticket", sha(KEY), "RCV-2")).ticket;
+    check("a sales ticket has receiving: null", "receiving" in sale && sale.receiving === null, JSON.stringify(sale));
+    const fresh = (await api("wb_api_create_ticket", sha(KEY), JSON.stringify({ rst: 9903, vehicle_no: "UP32RC9903", direction: "inbound", gross_kg: 20000, ticket_ref: "RCV-3" }))).ticket;
+    check("a new purchase ticket says QC not started yet", fresh.receiving?.qc_status === "not_started" && fresh.receiving.final === false, JSON.stringify(fresh.receiving));
     msg = "";
     try { await api("wb_api_ticket_receiving", sha("srswb_wrong_key_0000000000000000"), "RCV-1"); } catch (e) { msg = e.message; }
     check("a wrong key gets nothing", /UNAUTHORISED/.test(msg), msg);

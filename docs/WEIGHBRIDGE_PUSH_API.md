@@ -1,7 +1,7 @@
 # Weighbridge → ERP push API
 
 **Shree Rani Sati Overseas Pvt. Ltd. · Factory ERP**
-Version 1.0 · 23 November 2026
+Version 1.1 · 10 December 2026
 
 Your weighbridge software sends each weighing to our ERP over HTTPS:
 
@@ -77,9 +77,26 @@ Every endpoint returns tickets like this:
   "ticket_ref": "K1-000139",
   "weighed_at": "2026-11-23T03:20:00+00:00",
   "created_at": "2026-11-23T03:20:04+00:00",
-  "updated_at": "2026-11-23T07:56:12+00:00"
+  "updated_at": "2026-11-23T07:56:12+00:00",
+  "receiving": {
+    "qc_status": "posted",
+    "final": true,
+    "party": "Ram Kisan",
+    "broker": "Ramesh Dalal",
+    "variety": "1121 Basmati",
+    "moisture_pct": 17.5,
+    "bag_status": "returned",
+    "bags_total": 400,
+    "bags_accepted": 390,
+    "bags_rejected": 6,
+    "bags_returned": 4,
+    "claim": null,
+    "...": "same fields as section 5"
+  }
 }
 ```
+
+`receiving` (since 10 Dec 2026): for a **purchase (inbound)** truck, the ERP's unloading QC result, the same block as section 5: moisture, bags received or returned, bags accepted and rejected, party, broker, claim. Before QC starts it is `{"qc_status": "not_started", "final": false}`. For a **sales (outbound)** truck it is `null`. **Print the receiving slip for the driver only when `receiving.final` is `true`.**
 
 `status` is set by the ERP: `awaiting_qc` (normal), `exception` (needs a person, e.g. no RST cycle for the date, or the same RST on another vehicle), `duplicate` (same RST and vehicle already captured), and later `qc_in_progress`, `submitted`, `posted`, `cancelled`.
 
@@ -165,7 +182,7 @@ curl "https://srs-factory-erp.srs-factory-erp.workers.dev/api/weighbridge/v1/tic
 
 Newest first. One ticket: `GET /api/weighbridge/v1/tickets/{id}` → `{ "ok": true, "ticket": { … } }`.
 
-These ticket replies carry weighbridge data only. For the purchase QC result to print on your slip, use section 5. Prices are never sent.
+Every ticket in these replies carries the `receiving` block (purchase trucks), so one call gives you the weights and the QC result to print. Prices are never sent.
 
 ## 4. Live weight (optional) — `POST /api/weighbridge/v1/live`
 
