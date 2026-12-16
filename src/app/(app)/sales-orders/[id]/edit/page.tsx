@@ -11,16 +11,18 @@ export default async function EditSalesOrderPage({ params, searchParams }: { par
   const { id } = await params;
   if (!hasRole(profile, ["admin"])) redirect(`/sales-orders?id=${id}&error=${encodeURIComponent("Only an admin can edit a sales order")}`);
   const { error } = await searchParams;
-  const [{ data: so }, { data: lines }, parties, varieties] = await Promise.all([
+  const [{ data: so }, { data: lines }, parties, brokers, varieties] = await Promise.all([
     supabase.from("sales_orders").select("*").eq("id", id).maybeSingle(),
     supabase.from("so_lines").select("id, variety_id, ordered_kg, rate_per_qtl").eq("so_id", id).order("line_no"),
     supabase.from("parties").select("id, name").in("kind", ["customer", "both"]).eq("active", true).order("name"),
+    supabase.from("brokers").select("id, name").eq("active", true).order("name"),
     supabase.from("varieties").select("*").eq("active", true).order("name"),
   ]);
   if (!so) notFound();
   const initial: OrderInitial = {
     id,
     party_id: so.customer_id,
+    broker_id: so.broker_id,
     order_date: so.order_date,
     due: so.required_by,
     notes: so.notes,
@@ -42,7 +44,7 @@ export default async function EditSalesOrderPage({ params, searchParams }: { par
       <PageHeader title={`Edit ${so.so_no}`} description="Admin only. Lines that already have trucks keep their variety and cannot go below what is dispatched." />
       <Flash error={error} />
       <Card className="max-w-4xl">
-        <OrderForm kind="sales" parties={parties.data ?? []} varieties={(varieties.data ?? []) as Variety[]} action={editSalesOrder} initial={initial} />
+        <OrderForm kind="sales" parties={parties.data ?? []} brokers={brokers.data ?? []} varieties={(varieties.data ?? []) as Variety[]} action={editSalesOrder} initial={initial} />
       </Card>
     </>
   );

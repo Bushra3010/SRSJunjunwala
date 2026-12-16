@@ -156,7 +156,7 @@ async function OrderDetail({ kind, id, canEdit }: { kind: Kind; id: string; canE
   const c = CFG[kind];
   const { supabase, profile } = await requireModule(c.module);
   const isAdmin = hasRole(profile, ["admin"]);
-  const { data: o } = await supabase.from(c.table).select("*, parties(name)").eq("id", id).single();
+  const { data: o } = await supabase.from(c.table).select("*, parties(name), brokers(name)").eq("id", id).single();
   const { data: balRaw } = await supabase.from(c.balances).select("*").eq(c.orderFk, id).order("line_no");
   const lines = (balRaw ?? []) as Balance[];
   const { data: varieties } = await supabase.from("varieties").select("id, name");
@@ -235,6 +235,7 @@ async function OrderDetail({ kind, id, canEdit }: { kind: Kind; id: string; canE
       >
         <dl className="grid gap-4 p-4 sm:grid-cols-4">
           <Field label={c.partyLabel}>{(o.parties as { name: string } | null)?.name ?? (kind === "purchase" ? "Not known yet" : "—")}</Field>
+          {kind === "sales" && <Field label="Broker">{(o.brokers as { name: string } | null)?.name ?? "No broker"}</Field>}
           <Field label="Order date">{date(o.order_date)}</Field>
           <Field label={c.dueLabel}>{date(o[c.dueCol])}</Field>
           <Field label="Order value">

@@ -2014,6 +2014,16 @@ async function main() {
     const ed = await one(db, "select for_place, (select json_agg(json_build_object('kg', ordered_kg, 'rate', rate_per_qtl) order by line_no) from public.so_lines where so_id = $1) as lines from public.sales_orders where id = $1", [s16.id]);
     check("admin edits the terms and lines (84 → 90 MT at ₹4600, one line added)",
       ed.for_place === "Karnal" && ed.lines.length === 2 && Number(ed.lines[0].kg) === 90000 && Number(ed.lines[0].rate) === 4600, JSON.stringify(ed));
+    const manoj = await one(db, "insert into public.brokers (name) values ('Manoj (SO test)') returning id");
+    const l16b = await one(db, "select id from public.so_lines where so_id = $1 and line_no = 2", [s16.id]);
+    await as(users.admin, (tx) => tx.query("select public.edit_sales_order($1, $2::jsonb, $3::jsonb)", [s16.id,
+      JSON.stringify({ broker_id: manoj.id, for_place: "Karnal" }), JSON.stringify([{ id: l16.id, variety_id: ids.PB1121, ordered_kg: 90000, rate_per_qtl: 4600 }, { id: l16b.id, variety_id: ids.IR64, ordered_kg: 5000, rate_per_qtl: 3000 }])]));
+    check("client 17 Dec: admin sets the broker on a sales order", (await one(db, "select broker_id from public.sales_orders where id = $1", [s16.id])).broker_id === manoj.id);
+    await as(users.admin, (tx) => tx.query("select public.edit_sales_order($1, $2::jsonb, $3::jsonb)", [s16.id,
+      JSON.stringify({ for_place: "Karnal" }), JSON.stringify([{ id: l16.id, variety_id: ids.PB1121, ordered_kg: 90000, rate_per_qtl: 4600 }, { id: l16b.id, variety_id: ids.IR64, ordered_kg: 5000, rate_per_qtl: 3000 }])]));
+    check("…an edit that does not send the broker leaves it as it was", (await one(db, "select broker_id from public.sales_orders where id = $1", [s16.id])).broker_id === manoj.id);
+    await expectError("commercial cannot change the broker directly", users.commercial,
+      (tx) => tx.query("update public.sales_orders set broker_id = null where id = $1", [s16.id]), /Only an admin/);
     await expectError("a line cannot go below what is already dispatched", users.admin,
       (tx) => tx.query("select public.edit_sales_order($1, '{}'::jsonb, $2::jsonb)", [s16.id, JSON.stringify([{ id: l16.id, variety_id: ids.PB1121, ordered_kg: 500 }])]), /already dispatched/);
     await expectError("a line with trucks against it cannot be removed", users.admin,

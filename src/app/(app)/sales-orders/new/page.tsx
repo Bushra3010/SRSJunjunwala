@@ -10,8 +10,9 @@ export default async function NewSalesOrderPage({ searchParams }: { searchParams
   const { supabase, profile } = await requireModule("sales-orders");
   if (!hasRole(profile, ORDER_EDITORS)) redirect("/sales-orders");
   const { error } = await searchParams;
-  const [parties, varieties] = await Promise.all([
+  const [parties, brokers, varieties] = await Promise.all([
     supabase.from("parties").select("id, name").in("kind", ["customer", "both"]).eq("active", true).order("name"),
+    supabase.from("brokers").select("id, name").eq("active", true).order("name"),
     supabase.from("varieties").select("*").eq("active", true).order("name"),
   ]);
   return (
@@ -19,7 +20,7 @@ export default async function NewSalesOrderPage({ searchParams }: { searchParams
       <PageHeader title="New sales order" />
       <Flash error={error} />
       <Card className="max-w-4xl">
-        <OrderForm kind="sales" parties={parties.data ?? []} varieties={(varieties.data ?? []) as Variety[]} action={createSalesOrder} />
+        <OrderForm kind="sales" parties={parties.data ?? []} brokers={brokers.data ?? []} varieties={(varieties.data ?? []) as Variety[]} action={createSalesOrder} />
       </Card>
     </>
   );

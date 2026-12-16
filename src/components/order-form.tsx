@@ -35,6 +35,7 @@ export type SaudaTerms = {
 export type OrderInitial = SaudaTerms & {
   id: string;
   party_id: string;
+  broker_id?: string | null;
   order_date: string | null;
   due: string | null;
   notes: string | null;
@@ -124,10 +125,10 @@ export function OrderForm({
             </div>
           )}
         </div>
-        {kind === "purchase" && brokers && (
+        {brokers && (
           <div>
             <label className="label" htmlFor="broker_id">Broker</label>
-            <select id="broker_id" name="broker_id" className="input" defaultValue="">
+            <select id="broker_id" name="broker_id" className="input" defaultValue={t.broker_id ?? ""}>
               <option value="">No broker</option>
               {brokers.map((b) => (
                 <option key={b.id} value={b.id}>

@@ -95,6 +95,7 @@ async function createOrder(kind: "purchase" | "sales", fd: FormData) {
       : {
           plant_id: await getPlantId(),
           customer_id: partyId,
+          broker_id: optStr(fd, "broker_id"),
           order_date: optStr(fd, "order_date") ?? undefined,
           required_by: optStr(fd, "due"),
           notes: optStr(fd, "notes"),
@@ -181,7 +182,7 @@ export async function editSalesOrder(fd: FormData) {
   if (customer === NEW_PARTY) customer = await newPartyId(supabase, "sales", fd, "/sales-orders");
   const { error } = await supabase.rpc("edit_sales_order", {
     p_id: id,
-    p: { customer_id: customer, order_date: str(fd, "order_date"), required_by: str(fd, "due"), notes: str(fd, "notes"), ...saudaTerms(fd) },
+    p: { customer_id: customer, broker_id: str(fd, "broker_id"), order_date: str(fd, "order_date"), required_by: str(fd, "due"), notes: str(fd, "notes"), ...saudaTerms(fd) },
     p_lines: parsed.data!.map((l) => ({ id: l.id, variety_id: l.variety_id, ordered_kg: l.ordered_kg, rate_per_qtl: l.rate_per_qtl })),
   });
   if (error) back(path, { error });
