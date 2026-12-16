@@ -260,7 +260,7 @@ export function OrderForm({
       )}
 
       <div>
-        <label className="label" htmlFor="notes">Notes / terms</label>
+        <label className="label" htmlFor="notes">{kind === "purchase" ? "Remark (conditions: moisture limit, CD…)" : "Notes / terms"}</label>
         <textarea id="notes" name="notes" rows={2} className="input" defaultValue={t.notes ?? ""} />
       </div>
       <div className="flex justify-end">

@@ -224,6 +224,11 @@ async function OrderDetail({ kind, id, canEdit }: { kind: Kind; id: string; canE
         }
         actions={
           <span className="flex items-center gap-3">
+            {kind === "purchase" && (
+              <Link href={`/purchase-orders/${id}/sauda`} className="btn-secondary py-1 text-xs">
+                Sauda sheet
+              </Link>
+            )}
             {kind === "sales" && isAdmin && (
               <Link href={`/sales-orders/${id}/edit`} className="btn-secondary py-1 text-xs">
                 Edit (admin)
@@ -305,7 +310,7 @@ async function OrderDetail({ kind, id, canEdit }: { kind: Kind; id: string; canE
       <MovementTable tone="#3e6fc0" title={kind === "purchase" ? "Pending approval (receipts)" : "Pending approval (dispatches)"} rows={pending} />
       <MovementTable tone="#b5532f" title={kind === "purchase" ? "Posted receipts" : "Dispatch history"} rows={posted} />
 
-      {canEdit && kind === "purchase" && o.status === "open" && <PoPartyForm id={id} partyId={o.supplier_id} brokerId={o.broker_id} />}
+      {canEdit && kind === "purchase" && o.status === "open" && <PoPartyForm id={id} partyId={o.supplier_id} brokerId={o.broker_id} notes={o.notes} />}
 
       {canEdit && (
         <Card tone="#1f7f86" title="Order status">
@@ -388,14 +393,14 @@ function MovementTable({
 }
 
 /** Party and broker of an open purchase order, both optional. */
-async function PoPartyForm({ id, partyId, brokerId }: { id: string; partyId: string | null; brokerId: string | null }) {
+async function PoPartyForm({ id, partyId, brokerId, notes }: { id: string; partyId: string | null; brokerId: string | null; notes: string | null }) {
   const { supabase } = await requireModule("purchase-orders");
   const [{ data: parties }, { data: brokers }] = await Promise.all([
     supabase.from("parties").select("id, name").in("kind", ["supplier", "both"]).eq("active", true).order("name"),
     supabase.from("brokers").select("id, name").eq("active", true).order("name"),
   ]);
   return (
-    <Card tone="#c08a24" title="Party and broker">
+    <Card tone="#c08a24" title="Party, broker and remark">
       <form action={setOrderParty} className="flex flex-wrap items-end gap-2 p-4">
         <input type="hidden" name="id" value={id} />
         <div>
@@ -419,6 +424,10 @@ async function PoPartyForm({ id, partyId, brokerId }: { id: string; partyId: str
               </option>
             ))}
           </select>
+        </div>
+        <div className="min-w-64 flex-1">
+          <label className="label" htmlFor="po_notes">Remark (conditions: moisture limit, CD…)</label>
+          <input id="po_notes" name="notes" className="input" maxLength={500} defaultValue={notes ?? ""} placeholder="e.g. Moisture under 17%, CD 1%" />
         </div>
         <button className="btn-secondary">Save</button>
       </form>

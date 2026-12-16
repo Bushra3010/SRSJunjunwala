@@ -152,14 +152,14 @@ export async function setOrderParty(fd: FormData) {
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("purchase_orders")
-    .update({ supplier_id: optStr(fd, "party_id"), broker_id: optStr(fd, "broker_id") })
+    .update({ supplier_id: optStr(fd, "party_id"), broker_id: optStr(fd, "broker_id"), ...(fd.has("notes") ? { notes: optStr(fd, "notes") } : {}) })
     .eq("id", id)
     .eq("status", "open")
     .select("id");
   if (error) back(path, { error });
   if (!data?.length) back(path, { error: "Only an open purchase order can be changed, by commercial / management / admin" });
   revalidatePath("/purchase-orders");
-  back(path, { notice: "Party and broker saved. Trucks already at QC keep what the weighbridge set; change those on the weighbridge or the slip." });
+  back(path, { notice: "Party, broker and remark saved. Trucks already at QC keep what the weighbridge set; change those on the weighbridge or the slip." });
 }
 
 /** Admin only: change a sales order after it is made (details, sauda terms and lines). */
