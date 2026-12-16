@@ -7,7 +7,7 @@ import { NEW_PARTY } from "@/lib/new-party";
 
 // Quantity is typed in quintals; the server still receives kilograms.
 // A purchase line may be booked as vehicles ("3 trali @2200"): type x count x estimated q each.
-type Line = { variety_id: string; ordered_q: string; rate_per_qtl: string; by: "weight" | "vehicle"; vehicle_type: string; vehicle_count: string; q_per_vehicle: string };
+type Line = { id?: string; variety_id: string; ordered_q: string; rate_per_qtl: string; by: "weight" | "vehicle"; vehicle_type: string; vehicle_count: string; q_per_vehicle: string };
 export const VEHICLES = [
   { key: "pickup", label: "Pickup", range: "50-60 q" },
   { key: "trali", label: "Trali", range: "80-100 q" },
@@ -18,7 +18,30 @@ const blank = (): Line => ({ variety_id: "", ordered_q: "", rate_per_qtl: "", by
 /** Quintals on the line: typed, or vehicles x estimate. */
 const lineQ = (l: Line) => (l.by === "vehicle" ? (Number(l.vehicle_count) || 0) * (Number(l.q_per_vehicle) || 0) : Number(l.ordered_q) || 0);
 
-/** Create form shared by purchase and sales orders. */
+/** Sauda terms kept on a sales order (client's sauda confirmation, 16 Dec). */
+export type SaudaTerms = {
+  for_place?: string | null;
+  billing_name?: string | null;
+  packing_kg?: number | null;
+  cd_pct?: number | null;
+  cd_days?: number | null;
+  brokerage_pct?: number | null;
+  moisture_max_pct?: number | null;
+  daane_g?: number | null;
+  kett?: number | null;
+  grain_length_mm?: number | null;
+  loading_from?: string | null;
+};
+export type OrderInitial = SaudaTerms & {
+  id: string;
+  party_id: string;
+  order_date: string | null;
+  due: string | null;
+  notes: string | null;
+  lines: { id: string; variety_id: string; ordered_kg: number; rate_per_qtl: number | null }[];
+};
+
+/** Create form shared by purchase and sales orders; with `initial`, the admin's edit form for a sales order. */
 export function OrderForm({
   kind,
   parties,
@@ -26,6 +49,7 @@ export function OrderForm({
   varieties,
   vehicleKg = {},
   action,
+  initial,
 }: {
   kind: "purchase" | "sales";
   parties: Option[];
@@ -34,9 +58,15 @@ export function OrderForm({
   /** Default estimated kg per vehicle type (settings vehicle_kg_<type>). */
   vehicleKg?: Record<string, number>;
   action: (fd: FormData) => Promise<void>;
+  initial?: OrderInitial;
 }) {
-  const [lines, setLines] = useState<Line[]>([blank()]);
-  const [partyId, setPartyId] = useState("");
+  const [lines, setLines] = useState<Line[]>(
+    initial?.lines.length
+      ? initial.lines.map((l) => ({ ...blank(), id: l.id, variety_id: l.variety_id, ordered_q: String(Number(l.ordered_kg) / 100), rate_per_qtl: l.rate_per_qtl == null ? "" : String(l.rate_per_qtl) }))
+      : [blank()],
+  );
+  const [partyId, setPartyId] = useState(initial?.party_id ?? "");
+  const t = initial ?? ({} as Partial<OrderInitial>);
   const update = (i: number, patch: Partial<Line>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
   const totalQ = lines.reduce((s, l) => s + lineQ(l), 0);
   const value = lines.reduce((s, l) => s + lineQ(l) * (Number(l.rate_per_qtl) || 0), 0);
@@ -51,7 +81,7 @@ export function OrderForm({
           vehicle_count: l.vehicle_count,
           kg_per_vehicle: Math.round((Number(l.q_per_vehicle) || 0) * 10000) / 100,
         }
-      : { variety_id: l.variety_id, ordered_kg: Math.round((Number(l.ordered_q) || 0) * 10000) / 100, rate_per_qtl: l.rate_per_qtl },
+      : { ...(l.id ? { id: l.id } : {}), variety_id: l.variety_id, ordered_kg: Math.round((Number(l.ordered_q) || 0) * 10000) / 100, rate_per_qtl: l.rate_per_qtl },
   );
   const pickVehicle = (i: number, type: string) =>
     update(i, { vehicle_type: type, q_per_vehicle: vehicleKg[type] ? String(vehicleKg[type] / 100) : "" });
@@ -59,6 +89,7 @@ export function OrderForm({
   return (
     <form action={action} className="space-y-6 p-5">
       <input type="hidden" name="lines_json" value={JSON.stringify(payload)} />
+      {initial && <input type="hidden" name="id" value={initial.id} />}
       <div className="grid gap-4 sm:grid-cols-3">
         <div className={partyId === NEW_PARTY ? "sm:col-span-3" : undefined}>
           <label className="label" htmlFor="party_id">{kind === "purchase" ? "Supplier (party)" : "Customer *"}</label>
@@ -108,11 +139,11 @@ export function OrderForm({
         )}
         <div>
           <label className="label" htmlFor="order_date">Order date</label>
-          <input id="order_date" name="order_date" type="date" className="input" />
+          <input id="order_date" name="order_date" type="date" className="input" defaultValue={t.order_date ?? ""} />
         </div>
         <div>
           <label className="label" htmlFor="due">{kind === "purchase" ? "Expected by" : "Required by"}</label>
-          <input id="due" name="due" type="date" className="input" />
+          <input id="due" name="due" type="date" className="input" defaultValue={t.due ?? ""} />
         </div>
       </div>
 
@@ -208,13 +239,41 @@ export function OrderForm({
         </div>
       </div>
 
+      {kind === "sales" && (
+        <fieldset className="rounded-lg border border-slate-200 p-4">
+          <legend className="px-1 text-sm font-semibold">Sauda terms</legend>
+          <div className="grid gap-3 sm:grid-cols-4">
+            <Term name="for_place" label="F.O.R (delivery place)" placeholder="e.g. Gharunda" v={t.for_place} wide />
+            <Term name="billing_name" label="Billing name" placeholder="e.g. Suryansh Enterprise" v={t.billing_name} wide />
+            <Term name="packing_kg" label="Packing (kg / bag)" type="number" step="0.01" placeholder="50" v={t.packing_kg} />
+            <Term name="loading_from" label="Loading from" type="date" v={t.loading_from} />
+            <Term name="cd_pct" label="CD %" type="number" step="0.01" placeholder="1" v={t.cd_pct} />
+            <Term name="cd_days" label="CD on day (from unload)" type="number" step="1" placeholder="12" v={t.cd_days} />
+            <Term name="brokerage_pct" label="Brokerage %" type="number" step="0.01" placeholder="1" v={t.brokerage_pct} />
+            <Term name="moisture_max_pct" label="Moisture under (%)" type="number" step="0.01" placeholder="13" v={t.moisture_max_pct} />
+            <Term name="daane_g" label="Daane (g)" type="number" step="0.01" placeholder="300" v={t.daane_g} />
+            <Term name="kett" label="Kett" type="number" step="0.01" placeholder="32" v={t.kett} />
+            <Term name="grain_length_mm" label="Length (mm)" type="number" step="0.01" placeholder="6.80" v={t.grain_length_mm} />
+          </div>
+        </fieldset>
+      )}
+
       <div>
         <label className="label" htmlFor="notes">Notes / terms</label>
-        <textarea id="notes" name="notes" rows={2} className="input" />
+        <textarea id="notes" name="notes" rows={2} className="input" defaultValue={t.notes ?? ""} />
       </div>
       <div className="flex justify-end">
-        <button className="btn-primary">Create {kind === "purchase" ? "purchase" : "sales"} order</button>
+        <button className="btn-primary">{initial ? "Save changes" : `Create ${kind === "purchase" ? "purchase" : "sales"} order`}</button>
       </div>
     </form>
+  );
+}
+
+function Term({ name, label, v, type = "text", step, placeholder, wide }: { name: string; label: string; v?: string | number | null; type?: string; step?: string; placeholder?: string; wide?: boolean }) {
+  return (
+    <label className={`label ${wide ? "sm:col-span-2" : ""}`}>
+      {label}
+      <input name={name} type={type} step={step} min={type === "number" ? "0" : undefined} className="input mt-1" placeholder={placeholder} defaultValue={v ?? ""} />
+    </label>
   );
 }

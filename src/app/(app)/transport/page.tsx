@@ -28,6 +28,10 @@ type Trip = {
   to_place: string | null;
   transporter: string | null;
   freight_amount: number | null;
+  freight_rate_per_qtl: number | null;
+  tds_pct: number | null;
+  tds_amount: number | null;
+  freight_payable: number | null;
   eta_days: number | null;
   expected_on: string | null;
   notes: string | null;
@@ -46,10 +50,11 @@ type Trip = {
   days_overdue: number;
 };
 
-const TABS = ["all", "overdue", "in_transit", "no_eta", "unloaded", "closed", "cancelled"] as const;
+const TABS = ["all", "not_unloaded", "overdue", "in_transit", "no_eta", "unloaded", "closed", "cancelled"] as const;
 type Tab = (typeof TABS)[number];
 const TAB_LABEL: Record<Tab, string> = {
   all: "All",
+  not_unloaded: "Not unloaded",
   overdue: "Overdue",
   in_transit: "On the way",
   no_eta: "ETA not set",
@@ -60,9 +65,11 @@ const TAB_LABEL: Record<Tab, string> = {
 const inTab = (t: Trip, tab: Tab) =>
   tab === "all"
     ? t.trip_status !== "cancelled"
-    : tab === "no_eta"
-      ? !t.cancelled && !t.unloaded && t.eta_days == null
-      : t.trip_status === tab;
+    : tab === "not_unloaded"
+      ? !t.cancelled && !t.unloaded // on the way, overdue or ETA not set
+      : tab === "no_eta"
+        ? !t.cancelled && !t.unloaded && t.eta_days == null
+        : t.trip_status === tab;
 
 const STATUS: Record<Trip["trip_status"], { label: string; tone: "green" | "amber" | "red" | "navy" | "slate" }> = {
   in_transit: { label: "On the way", tone: "navy" },
@@ -90,7 +97,7 @@ export default async function TransportPage({ searchParams }: { searchParams: Pr
     (t) => !q || t.vehicle_no.replace(/\s/g, "").toUpperCase().includes(q) || String(t.rst) === q || t.pid.toUpperCase() === q || (t.customer ?? "").toUpperCase().includes(q) || (t.to_place ?? "").toUpperCase().includes(q),
   );
   const count = (k: Tab) => all.filter((t) => inTab(t, k)).length;
-  const rows = all.filter((t) => inTab(t, tab)).sort((a, b) => (tab === "overdue" ? b.days_overdue - a.days_overdue : 0));
+  const rows = all.filter((t) => inTab(t, tab)).sort((a, b) => (tab === "overdue" || tab === "not_unloaded" ? b.days_overdue - a.days_overdue : 0));
   const sel = sp.id ? ((data ?? []) as Trip[]).find((t) => t.id === sp.id) : undefined;
   const qs = (patch: Record<string, string | undefined>) => {
     const p = new URLSearchParams();
@@ -273,9 +280,10 @@ export default async function TransportPage({ searchParams }: { searchParams: Pr
                       <input name="transporter" className="input mt-1" defaultValue={sel.transporter ?? ""} />
                     </label>
                     <label className="label">
-                      Freight (₹)
-                      <input name="freight_amount" type="number" min="0" step="1" className="input mt-1" defaultValue={sel.freight_amount ?? ""} />
+                      Freight (₹ / quintal)
+                      <input name="freight_rate_per_qtl" type="number" min="0" step="0.01" className="input mt-1" defaultValue={sel.freight_rate_per_qtl ?? ""} />
                     </label>
+                    <FreightSum t={sel} className="col-span-2" />
                     <label className="label">
                       Driver
                       <input name="driver_name" className="input mt-1" defaultValue={sel.driver_name ?? ""} />
@@ -302,7 +310,8 @@ export default async function TransportPage({ searchParams }: { searchParams: Pr
                   <Field label="Route">{sel.to_place ? `${sel.from_place ?? "—"} → ${sel.to_place}` : "—"}</Field>
                   <Field label="Expected by">{date(sel.expected_on)}</Field>
                   <Field label="Transporter">{sel.transporter ?? "—"}</Field>
-                  <Field label="Freight">{rupees(sel.freight_amount)}</Field>
+                  <Field label="Freight / quintal">{sel.freight_rate_per_qtl == null ? "—" : `₹${Number(sel.freight_rate_per_qtl)}`}</Field>
+                  <FreightSum t={sel} className="col-span-2" />
                 </dl>
               )}
               <ul className="space-y-1 border-t border-line pt-3 text-[12px] text-muted">
@@ -327,5 +336,27 @@ export default async function TransportPage({ searchParams }: { searchParams: Pr
         </p>
       )}
     </>
+  );
+}
+
+/** Freight = rate x net weight; 1% TDS held back; the rest is paid to the transporter. */
+function FreightSum({ t, className = "" }: { t: Trip; className?: string }) {
+  if (t.freight_amount == null) return null;
+  const q = t.net_kg == null ? null : Number(t.net_kg) / 100;
+  return (
+    <div className={`rounded-lg border border-line bg-[#fffaf0] p-3 text-[12px] ${className}`}>
+      <div className="flex justify-between">
+        <span>Freight{t.freight_rate_per_qtl != null && q != null ? ` (${q.toFixed(2)} q × ₹${Number(t.freight_rate_per_qtl)})` : ""}</span>
+        <b>{rupees(t.freight_amount)}</b>
+      </div>
+      <div className="flex justify-between text-red-700">
+        <span>TDS {Number(t.tds_pct ?? 0)}%</span>
+        <b>− {rupees(t.tds_amount)}</b>
+      </div>
+      <div className="mt-1 flex justify-between border-t border-line pt-1 text-ink">
+        <span>Payable to transporter</span>
+        <b>{rupees(t.freight_payable)}</b>
+      </div>
+    </div>
   );
 }

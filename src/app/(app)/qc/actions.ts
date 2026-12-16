@@ -104,7 +104,14 @@ async function saveInbound(fd: FormData, intent: "draft" | "submit") {
     const { error } = await supabase.rpc("submit_qc_inbound", { p_id: id });
     if (error) back(path, { error });
     revalidatePath("/qc");
-    back(path, { notice: "Submitted for review" });
+    // Purchase QC posts on its own once the truck is weighed (no manager approval).
+    const { data: after } = await supabase.from("qc_inbound").select("status").eq("id", id).maybeSingle();
+    back(path, {
+      notice:
+        after?.status === "posted"
+          ? "Submitted and posted: stock added and the purchase slip is ready"
+          : "Submitted. It posts on its own as soon as the truck's second weight (tare) is recorded",
+    });
   }
   revalidatePath(path);
   back(path, { notice: "Draft saved" });
@@ -171,7 +178,13 @@ export async function qcAction(fd: FormData) {
   switch (action) {
     case "post":
       rpc = `post_qc_${direction}`;
-      if (direction === "outbound" && reason) args = { ...args, p_override_reason: reason };
+      if (direction === "outbound") {
+        // The manager adds the transporter and freight per quintal (1% TDS is worked out on Transport).
+        const rate = str(fd, "freight_rate");
+        if (rate && !(Number(rate) >= 0)) back(path, { error: "Freight per quintal must be a number, 0 or more" });
+        rpc = "post_qc_outbound_with_freight";
+        args = { ...args, p_override_reason: reason || null, p_transporter: str(fd, "transporter") || null, p_freight_rate: rate ? Number(rate) : null };
+      }
       notice = "Posted — order balance and stock updated";
       break;
     case "return":

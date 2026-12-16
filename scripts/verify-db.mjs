@@ -116,6 +116,8 @@ async function main() {
   // Older flows below start purchase QC straight on a ticket; "QC only after the sauda" is
   // switched on and tested in its own section at the end.
   await db.query("update public.calc_settings set value = 0 where key = 'qc_needs_sauda'");
+  // Older flows below post purchase QC by hand; "no purchase approval" (16 Dec) has its own section at the end.
+  await db.query("update public.calc_settings set value = 1 where key = 'purchase_qc_approval'");
 
   console.log("\nT-01 RST reuse across cycles");
   const t1 = await as(users.weighbridge_operator, (tx) =>
@@ -1915,6 +1917,107 @@ async function main() {
     check("a reversed dispatch cancels its transport entry", c.cancelled === true && /Wrong truck/.test(c.cancel_reason ?? ""), JSON.stringify(c));
     await expectError("a cancelled entry cannot be changed", users.commercial,
       (tx) => tx.query("select public.update_transport_trip($1, $2::jsonb)", [trip.id, JSON.stringify({ unloaded: true })]), /cancelled/);
+  }
+
+  console.log("\nClient 16 Dec: purchase QC posts without approval");
+  {
+    await db.query("update public.calc_settings set value = 0 where key in ('purchase_qc_approval', 'qc_needs_sauda')");
+    const ticket = (rst, vehicle) => as(users.weighbridge_operator, (tx) =>
+      one(tx, `insert into public.weighbridge_tickets (plant_id, rst, vehicle_no, direction, gross_kg, weighed_at)
+               values ($1, $2, $3, 'inbound', 20000, '2026-10-20 10:00+05:30') returning *`, [PLANT, rst, vehicle]));
+    const qcOn = async (t) => {
+      const id = (await as(users.qc_unloading, (tx) => one(tx, "select public.start_qc_inbound($1) as id", [t.id]))).id;
+      await as(users.qc_unloading, async (tx) => {
+        await tx.query("update public.qc_inbound set location_id = $2 where id = $1", [id, loc["YARD-A"]]);
+        await tx.query("insert into public.qc_inbound_lines (qc_id, line_no, variety_id, moisture_pct, sacks_received, rejected_bags) values ($1, 1, $2, 14, 100, 0)", [id, ids.PB1121]);
+        await tx.query("select public.submit_qc_inbound($1)", [id]);
+      });
+      return id;
+    };
+    const st = async (id) => (await one(db, "select status from public.qc_inbound where id = $1", [id])).status;
+
+    const tA = await ticket(8801, "UP 41 AA 8801");
+    const qA = await qcOn(tA);
+    check("QC submitted before the tare: waits (cannot post without the second weight)", (await st(qA)) === "submitted");
+    await as(users.weighbridge_operator, (tx) => tx.query("select public.complete_weighing($1, null, 8000)", [tA.id]));
+    check("…and posts on its own the moment the tare is recorded", (await st(qA)) === "posted");
+    const mv = await one(db, "select sum(qty_kg) as kg from public.stock_movements where reference_id = $1", [qA]);
+    check("posting on its own adds the stock (12,000 kg net)", Number(mv.kg) === 12000, mv.kg);
+    check("the ticket shows posted", (await one(db, "select status from public.weighbridge_tickets where id = $1", [tA.id])).status === "posted");
+
+    const tB = await ticket(8802, "UP 41 AA 8802");
+    await as(users.weighbridge_operator, (tx) => tx.query("select public.complete_weighing($1, null, 9000)", [tB.id]));
+    const qB = await qcOn(tB);
+    check("truck already weighed: the QC man's submit posts it straight away", (await st(qB)) === "posted");
+
+    await db.query("update public.calc_settings set value = 1 where key = 'purchase_qc_approval'");
+    const tC = await ticket(8803, "UP 41 AA 8803");
+    await as(users.weighbridge_operator, (tx) => tx.query("select public.complete_weighing($1, null, 9000)", [tC.id]));
+    const qC = await qcOn(tC);
+    check("setting purchase_qc_approval = 1 brings the manager approval back", (await st(qC)) === "submitted");
+    await as(users.qc_head, (tx) => tx.query("select public.post_qc_inbound($1)", [qC]));
+    check("…and the manager can still post by hand", (await st(qC)) === "posted");
+    await db.query("update public.calc_settings set value = 0 where key = 'purchase_qc_approval'");
+  }
+
+  console.log("\nClient 16 Dec: sales posting with transporter, freight per quintal and 1% TDS");
+  {
+    const s16 = await as(users.commercial, async (tx) => {
+      const s = await one(tx, `insert into public.sales_orders (plant_id, customer_id, for_place, billing_name, packing_kg, cd_pct, cd_days, brokerage_pct,
+                                 moisture_max_pct, daane_g, kett, grain_length_mm, loading_from)
+                               values ($1, $2, 'Gharunda', 'Suryansh Enterprise', 50, 1, 12, 1, 13, 300, 32, 6.80, '2026-12-18') returning *`, [PLANT, party["Sunrise Exports"]]);
+      await tx.query("insert into public.so_lines (so_id, line_no, variety_id, ordered_kg, rate_per_qtl) values ($1, 1, $2, 84000, 4550)", [s.id, ids.PB1121]);
+      return s;
+    });
+    check("a sales order keeps the sauda terms (F.O.R Gharunda, 50 kg packing, CD 1% on day 12, brokerage 1%, moisture 13%, daane 300 g, Kett 32, 6.80 mm, billing, loading from)",
+      s16.for_place === "Gharunda" && Number(s16.packing_kg) === 50 && Number(s16.cd_pct) === 1 && s16.cd_days === 12 && Number(s16.brokerage_pct) === 1
+        && Number(s16.moisture_max_pct) === 13 && Number(s16.daane_g) === 300 && Number(s16.kett) === 32 && Number(s16.grain_length_mm) === 6.8
+        && s16.billing_name === "Suryansh Enterprise" && String(s16.loading_from).length > 0, JSON.stringify(s16));
+    const l16 = await one(db, "select id from public.so_lines where so_id = $1", [s16.id]);
+    const ot = await as(users.weighbridge_operator, (tx) =>
+      one(tx, `insert into public.weighbridge_tickets (plant_id, rst, vehicle_no, direction, tare_kg, weighed_at)
+               values ($1, 8810, 'HR 05 AB 8810', 'outbound', 10000, '2026-10-21 10:00+05:30') returning *`, [PLANT]));
+    const oq16 = (await as(users.qc_loading, (tx) => one(tx, "select public.start_qc_outbound($1) as id", [ot.id]))).id;
+    await as(users.qc_loading, async (tx) => {
+      await tx.query("update public.qc_outbound set location_id = $2, driver_phone = '9800000016' where id = $1", [oq16, loc["FG-1"]]);
+      await tx.query("insert into public.qc_outbound_lines (qc_id, line_no, variety_id, so_line_id, bags, bag_weight_kg) values ($1, 1, $2, $3, 20, 50)", [oq16, ids.PB1121, l16.id]);
+      await tx.query("select public.submit_qc_outbound($1)", [oq16]);
+    });
+    await expectError("the QC loader cannot approve & post a sale", users.qc_loading,
+      (tx) => tx.query("select public.post_qc_outbound_with_freight($1, 'ok', 'Shiv Roadlines', 50)", [oq16]), /PERMISSION_DENIED/);
+    await expectError("freight per quintal cannot be negative", users.qc_head,
+      (tx) => tx.query("select public.post_qc_outbound_with_freight($1, 'ok', 'Shiv Roadlines', -5)", [oq16]), /negative/);
+    await as(users.qc_head, (tx) => tx.query("select public.post_qc_outbound_with_freight($1, 'Stock checked', 'Shiv Roadlines', 50)", [oq16]));
+    const tr = await as(users.commercial, (tx) => one(tx, "select * from public.transport_trip_list where qc_id = $1", [oq16]));
+    check("manager's transporter and ₹50/q are on the transport entry; freight = 10 q × 50 = ₹500",
+      tr?.transporter === "Shiv Roadlines" && Number(tr.freight_rate_per_qtl) === 50 && Number(tr.freight_amount) === 500, JSON.stringify(tr && { t: tr.transporter, r: tr.freight_rate_per_qtl, f: tr.freight_amount, kg: tr.net_kg }));
+    check("1% TDS (₹5) is deducted: ₹495 payable to the transporter",
+      Number(tr.tds_pct) === 1 && Number(tr.tds_amount) === 5 && Number(tr.freight_payable) === 495, JSON.stringify({ tds: tr.tds_amount, pay: tr.freight_payable }));
+    await as(users.commercial, (tx) => tx.query("select public.update_transport_trip($1, $2::jsonb)", [tr.id, JSON.stringify({ freight_rate_per_qtl: "60" })]));
+    const tr2 = await as(users.commercial, (tx) => one(tx, "select * from public.transport_trip_list where id = $1", [tr.id]));
+    check("changing the rate on Transport recalculates: ₹600 freight, ₹6 TDS, ₹594 payable",
+      Number(tr2.freight_amount) === 600 && Number(tr2.tds_amount) === 6 && Number(tr2.freight_payable) === 594, JSON.stringify({ f: tr2.freight_amount, tds: tr2.tds_amount }));
+
+    console.log("\nClient 16 Dec: only an admin edits a sales order");
+    await expectError("commercial cannot change the order details", users.commercial,
+      (tx) => tx.query("update public.sales_orders set billing_name = 'Other' where id = $1", [s16.id]), /Only an admin/);
+    await expectError("commercial cannot change a line", users.commercial,
+      (tx) => tx.query("update public.so_lines set rate_per_qtl = 1 where so_id = $1", [s16.id]), /Only an admin/);
+    await as(users.commercial, (tx) => tx.query("update public.sales_orders set status = 'closed', status_reason = 'Done' where id = $1", [s16.id]));
+    check("commercial can still close / reopen an order", (await one(db, "select status from public.sales_orders where id = $1", [s16.id])).status === "closed");
+    await as(users.commercial, (tx) => tx.query("update public.sales_orders set status = 'open', status_reason = null where id = $1", [s16.id]));
+    await expectError("only an admin can use the edit function", users.commercial,
+      (tx) => tx.query("select public.edit_sales_order($1, '{}'::jsonb, $2::jsonb)", [s16.id, JSON.stringify([{ id: l16.id, variety_id: ids.PB1121, ordered_kg: 90000 }])]), /PERMISSION_DENIED/);
+    await as(users.admin, (tx) => tx.query("select public.edit_sales_order($1, $2::jsonb, $3::jsonb)", [s16.id,
+      JSON.stringify({ for_place: "Karnal", billing_name: "Suryansh Enterprise", packing_kg: "50", cd_pct: "1", cd_days: "12", brokerage_pct: "1" }),
+      JSON.stringify([{ id: l16.id, variety_id: ids.PB1121, ordered_kg: 90000, rate_per_qtl: 4600 }, { variety_id: ids.IR64, ordered_kg: 5000, rate_per_qtl: 3000 }])]));
+    const ed = await one(db, "select for_place, (select json_agg(json_build_object('kg', ordered_kg, 'rate', rate_per_qtl) order by line_no) from public.so_lines where so_id = $1) as lines from public.sales_orders where id = $1", [s16.id]);
+    check("admin edits the terms and lines (84 → 90 MT at ₹4600, one line added)",
+      ed.for_place === "Karnal" && ed.lines.length === 2 && Number(ed.lines[0].kg) === 90000 && Number(ed.lines[0].rate) === 4600, JSON.stringify(ed));
+    await expectError("a line cannot go below what is already dispatched", users.admin,
+      (tx) => tx.query("select public.edit_sales_order($1, '{}'::jsonb, $2::jsonb)", [s16.id, JSON.stringify([{ id: l16.id, variety_id: ids.PB1121, ordered_kg: 500 }])]), /already dispatched/);
+    await expectError("a line with trucks against it cannot be removed", users.admin,
+      (tx) => tx.query("select public.edit_sales_order($1, '{}'::jsonb, $2::jsonb)", [s16.id, JSON.stringify([{ variety_id: ids.IR64, ordered_kg: 5000 }])]), /cannot be removed/);
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);

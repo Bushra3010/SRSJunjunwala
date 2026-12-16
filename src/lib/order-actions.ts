@@ -54,6 +54,13 @@ async function newPartyId(supabase: Awaited<ReturnType<typeof createClient>>, ki
   return data!.id as string;
 }
 
+const TERMS = ["for_place", "billing_name", "packing_kg", "cd_pct", "cd_days", "brokerage_pct", "moisture_max_pct", "daane_g", "kett", "grain_length_mm", "loading_from"] as const;
+
+/** Sauda terms typed on a sales order; blank = not set. */
+function saudaTerms(fd: FormData) {
+  return Object.fromEntries(TERMS.map((k) => [k, optStr(fd, k)])) as Record<(typeof TERMS)[number], string | null>;
+}
+
 async function createOrder(kind: "purchase" | "sales", fd: FormData) {
   const base = kind === "purchase" ? "/purchase-orders" : "/sales-orders";
   // A purchase order may have no party yet (and no broker); it can be filled in later on the order.
@@ -91,6 +98,7 @@ async function createOrder(kind: "purchase" | "sales", fd: FormData) {
           order_date: optStr(fd, "order_date") ?? undefined,
           required_by: optStr(fd, "due"),
           notes: optStr(fd, "notes"),
+          ...saudaTerms(fd),
         };
 
   const table = kind === "purchase" ? "purchase_orders" : "sales_orders";
@@ -151,4 +159,32 @@ export async function setOrderParty(fd: FormData) {
   if (!data?.length) back(path, { error: "Only an open purchase order can be changed, by commercial / management / admin" });
   revalidatePath("/purchase-orders");
   back(path, { notice: "Party and broker saved. Trucks already at QC keep what the weighbridge set; change those on the weighbridge or the slip." });
+}
+
+/** Admin only: change a sales order after it is made (details, sauda terms and lines). */
+export async function editSalesOrder(fd: FormData) {
+  const id = str(fd, "id");
+  const path = `/sales-orders/${id}/edit`;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(str(fd, "lines_json") || "[]");
+  } catch {
+    back(path, { error: "Could not read order lines" });
+  }
+  const parsed = z.array(Line.extend({ id: z.guid().optional() })).min(1).safeParse(raw);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    back(path, { error: `Line ${Number(issue?.path[0] ?? 0) + 1}: ${issue?.message}` });
+  }
+  const supabase = await createClient();
+  let customer = str(fd, "party_id");
+  if (customer === NEW_PARTY) customer = await newPartyId(supabase, "sales", fd, "/sales-orders");
+  const { error } = await supabase.rpc("edit_sales_order", {
+    p_id: id,
+    p: { customer_id: customer, order_date: str(fd, "order_date"), required_by: str(fd, "due"), notes: str(fd, "notes"), ...saudaTerms(fd) },
+    p_lines: parsed.data!.map((l) => ({ id: l.id, variety_id: l.variety_id, ordered_kg: l.ordered_kg, rate_per_qtl: l.rate_per_qtl })),
+  });
+  if (error) back(path, { error });
+  revalidatePath("/sales-orders");
+  redirect(`/sales-orders?id=${id}&notice=${encodeURIComponent("Sales order updated")}`);
 }

@@ -154,7 +154,8 @@ export async function OrdersView({ kind, sp }: { kind: Kind; sp: SP }) {
 
 async function OrderDetail({ kind, id, canEdit }: { kind: Kind; id: string; canEdit: boolean }) {
   const c = CFG[kind];
-  const { supabase } = await requireModule(c.module);
+  const { supabase, profile } = await requireModule(c.module);
+  const isAdmin = hasRole(profile, ["admin"]);
   const { data: o } = await supabase.from(c.table).select("*, parties(name)").eq("id", id).single();
   const { data: balRaw } = await supabase.from(c.balances).select("*").eq(c.orderFk, id).order("line_no");
   const lines = (balRaw ?? []) as Balance[];
@@ -221,7 +222,16 @@ async function OrderDetail({ kind, id, canEdit }: { kind: Kind; id: string; canE
             {String(o[c.noCol])} <StatusBadge status={o.status === "open" ? fulfillment(ordered, done) : o.status} />
           </span>
         }
-        actions={<span className="font-mono text-xs text-slate-500">{o.pid}</span>}
+        actions={
+          <span className="flex items-center gap-3">
+            {kind === "sales" && isAdmin && (
+              <Link href={`/sales-orders/${id}/edit`} className="btn-secondary py-1 text-xs">
+                Edit (admin)
+              </Link>
+            )}
+            <span className="font-mono text-xs text-slate-500">{o.pid}</span>
+          </span>
+        }
       >
         <dl className="grid gap-4 p-4 sm:grid-cols-4">
           <Field label={c.partyLabel}>{(o.parties as { name: string } | null)?.name ?? (kind === "purchase" ? "Not known yet" : "—")}</Field>
@@ -287,6 +297,7 @@ async function OrderDetail({ kind, id, canEdit }: { kind: Kind; id: string; canE
             </tbody>
           </table>
         </div>
+        {kind === "sales" && <SaudaTermsView o={o} />}
         {o.notes && <p className="border-t border-slate-100 p-4 text-sm whitespace-pre-line text-slate-600">{o.notes}</p>}
       </Card>
 
@@ -411,5 +422,36 @@ async function PoPartyForm({ id, partyId, brokerId }: { id: string; partyId: str
         <button className="btn-secondary">Save</button>
       </form>
     </Card>
+  );
+}
+
+/** The sauda terms on a sales order, only those filled in. */
+function SaudaTermsView({ o }: { o: Record<string, unknown> }) {
+  const n = (k: string) => (o[k] == null || o[k] === "" ? null : Number(o[k]));
+  const items: [string, string | null][] = [
+    ["F.O.R", (o.for_place as string) ?? null],
+    ["Billing", (o.billing_name as string) ?? null],
+    ["Packing", n("packing_kg") == null ? null : `${n("packing_kg")} kg`],
+    ["Loading from", o.loading_from ? date(o.loading_from as string) : null],
+    ["CD", n("cd_pct") == null ? null : `${n("cd_pct")}%${n("cd_days") == null ? "" : `, day ${n("cd_days")} from unload`}`],
+    ["Brokerage", n("brokerage_pct") == null ? null : `${n("brokerage_pct")}%`],
+    ["Moisture", n("moisture_max_pct") == null ? null : `under ${n("moisture_max_pct")}%`],
+    ["Daane", n("daane_g") == null ? null : `${n("daane_g")} g`],
+    ["Kett", n("kett") == null ? null : String(n("kett"))],
+    ["Length", n("grain_length_mm") == null ? null : `${n("grain_length_mm")!.toFixed(2)} mm`],
+  ];
+  const shown = items.filter(([, v]) => v);
+  if (!shown.length) return null;
+  return (
+    <div className="border-t border-slate-100 p-4">
+      <div className="mb-2 text-xs font-semibold tracking-wide text-slate-500 uppercase">Sauda terms</div>
+      <dl className="grid gap-3 text-sm sm:grid-cols-4">
+        {shown.map(([k, v]) => (
+          <Field key={k} label={k}>
+            {v}
+          </Field>
+        ))}
+      </dl>
+    </div>
   );
 }

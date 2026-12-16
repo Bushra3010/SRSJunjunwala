@@ -26,7 +26,7 @@ export async function saveTrip(fd: FormData) {
   const id = str(fd, "id");
   const here = str(fd, "here") || `/transport?id=${id}`;
   const p: Record<string, string> = {};
-  for (const k of ["from_place", "to_place", "transporter", "freight_amount", "eta_days", "driver_name", "driver_phone", "notes", "unloaded_on"]) {
+  for (const k of ["from_place", "to_place", "transporter", "freight_rate_per_qtl", "eta_days", "driver_name", "driver_phone", "notes", "unloaded_on"]) {
     if (fd.has(k)) p[k] = str(fd, k);
   }
   const supabase = await createClient();

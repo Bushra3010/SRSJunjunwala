@@ -34,10 +34,28 @@ export function ReviewPanel({
           {hidden}
           <input type="hidden" name="op" value="post" />
           {direction === "outbound" && (
-            <div className="min-w-64 flex-1">
-              <label className="label" htmlFor="override">Approval reason (only if posting is blocked)</label>
-              <input id="override" name="reason" className="input" placeholder="Leave empty unless posting is blocked" />
-            </div>
+            <>
+              <div className="min-w-48 flex-1">
+                <label className="label" htmlFor="transporter">Transporter</label>
+                <input id="transporter" name="transporter" className="input" maxLength={120} placeholder="e.g. Shiv Roadlines" />
+              </div>
+              <div className="w-40">
+                <label className="label" htmlFor="freight_rate">Freight (₹ / quintal)</label>
+                <input id="freight_rate" name="freight_rate" type="number" min="0" step="0.01" className="input" />
+              </div>
+              <p className="w-full text-[12px] text-slate-500">
+                Freight = rate × the truck&apos;s net weight. 1% TDS is deducted; the transporter is paid the rest. Both can be filled in later on Transport.
+              </p>
+              <div className="min-w-64 flex-1">
+                <label className="label" htmlFor="override">Approval reason (only if posting is blocked)</label>
+                <input id="override" name="reason" className="input" placeholder="Leave empty unless posting is blocked" />
+              </div>
+            </>
+          )}
+          {direction === "inbound" && (
+            <p className="w-full text-[12px] text-slate-500">
+              Purchase trucks post on their own once QC is submitted and the second weight is recorded. Post by hand only if it is stuck.
+            </p>
           )}
           <button className="btn-primary">Approve & post</button>
         </form>
