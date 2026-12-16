@@ -17,6 +17,7 @@ import {
   Wheat,
 } from "lucide-react";
 import { requireModule } from "@/lib/auth";
+import { SaudaSummary } from "@/components/sauda-summary";
 import { ROLE_LABELS, type Role } from "@/lib/roles";
 import { C } from "@/lib/palette";
 import { dateTime, num } from "@/lib/format";
@@ -188,6 +189,8 @@ export default async function AdminDashboardPage() {
         You have <b className="text-accent">{d.pending_approvals}</b> QC record{d.pending_approvals === 1 ? "" : "s"} waiting for approval &amp;{" "}
         <b className="text-accent">{d.open_exceptions}</b> open ticket exception{d.open_exceptions === 1 ? "" : "s"}.
       </WelcomeBanner>
+
+      <SaudaSummary supabase={supabase} />
 
       <Card
         tone={C.gold}
