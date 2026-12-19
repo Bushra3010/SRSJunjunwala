@@ -224,8 +224,8 @@ async function OrderDetail({ kind, id, canEdit }: { kind: Kind; id: string; canE
         }
         actions={
           <span className="flex items-center gap-3">
-            {kind === "purchase" && (
-              <Link href={`/purchase-orders/${id}/sauda`} className="btn-secondary py-1 text-xs">
+            {(kind === "purchase" || kind === "sales") && (
+              <Link href={`/${kind === "purchase" ? "purchase" : "sales"}-orders/${id}/sauda`} className="btn-secondary py-1 text-xs">
                 Sauda sheet
               </Link>
             )}

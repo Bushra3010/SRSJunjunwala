@@ -2092,6 +2092,24 @@ async function main() {
     check("numbering starts again (TR 1, slip 1, dispatch 3001)", Number(nums.tr) === 1 && Number(nums.slip) === 1 && Number(nums.d) === 3001, JSON.stringify(nums));
   }
 
+  console.log("\nClean-up for the full test run (supabase/cleanup_2026-12-20_clear_orders.sql)");
+  {
+    const before = await one(db, "select (select count(*) from public.purchase_orders) as po, (select count(*) from public.sales_orders) as so, (select count(*) from public.parties) as pa, (select count(*) from public.labour_gangs) as g");
+    await db.exec(readFileSync(join(root, "supabase/cleanup_2026-12-20_clear_orders.sql"), "utf8"));
+    const after = await one(db, `select (select count(*) from public.purchase_orders) + (select count(*) from public.sales_orders) as orders,
+      (select count(*) from public.labour_entries) + (select count(*) from public.labour_payments) as lab, (select count(*) from public.payments) as pay,
+      (select count(*) from public.production_batches) as prod, (select count(*) from public.stock_movements) as mv,
+      (select count(*) from public.parties) as pa, (select count(*) from public.labour_gangs) as g`);
+    check(`all ${before.po} POs and ${before.so} SOs, labour, payments, production and stock are gone`,
+      Number(after.orders) === 0 && Number(after.lab) === 0 && Number(after.pay) === 0 && Number(after.prod) === 0 && Number(after.mv) === 0, JSON.stringify(after));
+    check("parties and labour gangs are kept", after.pa === before.pa && after.g === before.g, JSON.stringify({ before, after }));
+    const n = await one(db, "select nextval('public.po_no_seq') as po, nextval('public.so_no_seq') as so");
+    check("PO and SO numbers start again from 1", Number(n.po) === 1 && Number(n.so) === 1, JSON.stringify(n));
+    let locked = "";
+    try { await db.exec("delete from public.payments"); await db.exec("delete from public.so_lines where false"); } catch (err) { locked = err.message; }
+    check("the locks are back on afterwards", !!(await one(db, "select 1 as x from pg_trigger t join pg_class c on c.oid = t.tgrelid where c.relname = 'payments' and not t.tgisinternal and t.tgenabled = 'O'")), locked);
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 }

@@ -17,7 +17,7 @@ import {
   Wheat,
 } from "lucide-react";
 import { requireModule } from "@/lib/auth";
-import { SaudaSummary } from "@/components/sauda-summary";
+import { SalesSaudaSummary, SaudaSummary } from "@/components/sauda-summary";
 import { ROLE_LABELS, type Role } from "@/lib/roles";
 import { C } from "@/lib/palette";
 import { dateTime, num } from "@/lib/format";
@@ -191,6 +191,7 @@ export default async function AdminDashboardPage() {
       </WelcomeBanner>
 
       <SaudaSummary supabase={supabase} />
+      <SalesSaudaSummary supabase={supabase} />
 
       <Card
         tone={C.gold}

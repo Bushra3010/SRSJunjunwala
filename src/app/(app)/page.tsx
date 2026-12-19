@@ -2,7 +2,7 @@ import Link from "next/link";
 import { AlertTriangle, ClipboardCheck, FlaskConical, Plus, Scale, Timer, Truck, TruckIcon } from "lucide-react";
 import { hasRole, requireModule } from "@/lib/auth";
 import { UnloadingPanel } from "@/components/unloading-panel";
-import { SaudaSummary } from "@/components/sauda-summary";
+import { SalesSaudaSummary, SaudaSummary } from "@/components/sauda-summary";
 import { canOpen, type Role } from "@/lib/roles";
 import { Card, Empty, Flash, IconDot, KpiCard, Note, PageHeader, RangeChip, StatusBadge, Tabs, WelcomeBanner } from "@/components/ui";
 import { Gauge, StackedBar } from "@/components/panel-charts";
@@ -42,6 +42,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
         </WelcomeBanner>
 
       {canOpen(profile, "purchase-orders") && <SaudaSummary supabase={supabase} />}
+      {canOpen(profile, "sales-orders") && <SalesSaudaSummary supabase={supabase} />}
 
       {hasRole(profile, ["admin", "management", "qc_head", "weighbridge_operator", "commercial", "qc_unloading"]) && (
         <UnloadingPanel
@@ -175,6 +176,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
       </div>
 
       {canOpen(profile, "purchase-orders") && <SaudaSummary supabase={supabase} />}
+      {canOpen(profile, "sales-orders") && <SalesSaudaSummary supabase={supabase} />}
 
       {hasRole(profile, ["admin", "management", "qc_head", "weighbridge_operator", "commercial", "qc_unloading"]) && (
         <UnloadingPanel
