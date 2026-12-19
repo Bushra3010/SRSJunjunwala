@@ -17,6 +17,7 @@ export function WeightInput({
   defaultKg,
   required,
   min = "0",
+  locked,
 }: {
   id: string;
   name: string;
@@ -25,6 +26,8 @@ export function WeightInput({
   defaultKg?: string | number | null;
   required?: boolean;
   min?: string;
+  /** The weight can only come from the weighbridge; typing is for the administrator. */
+  locked?: boolean;
 }) {
   const [q, setQ] = useState(defaultKg == null || defaultKg === "" ? "" : String(Number(defaultKg) / 100));
   // The live weighbridge reading can fill this box ("Use as gross / tare" in LiveWeight).
@@ -45,6 +48,7 @@ export function WeightInput({
     <div>
       <label className="label" htmlFor={id}>
         {label} (q){required ? " *" : ""}
+        {locked ? " · locked" : ""}
       </label>
       <input
         id={id}
@@ -53,7 +57,9 @@ export function WeightInput({
         min={min}
         step="0.01"
         required={required}
-        className="input"
+        className={`input${locked ? " bg-slate-100" : ""}`}
+        readOnly={locked}
+        title={locked ? "Locked. The weight comes from the weighbridge; only the administrator can type it." : undefined}
         value={q}
         onChange={(e) => setQ(e.target.value)}
       />

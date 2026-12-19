@@ -7,6 +7,7 @@ import { deleteTruck } from "@/lib/admin-delete-actions";
 import { Badge, Card, Empty, Field, Flash, Note, PageHeader, StatusBadge, Tabs } from "@/components/ui";
 import { date, dateTime, wt, wtNum, startOfTodayIST } from "@/lib/format";
 import { WeightInput } from "@/components/weight-input";
+import { ScaleReader } from "@/components/scale-reader";
 import type { Ticket } from "@/lib/types";
 import { acceptTicket, cancelTicket, completeWeighing, revokeDevice, startCycle } from "./actions";
 import { NewDevice } from "./new-device";
@@ -266,6 +267,8 @@ async function TicketDetail({ id, closeHref }: { id: string; closeHref: string }
   ]);
 
   const canCapture = hasRole(profile, TICKET_CAPTURERS);
+  // Weights come from the weighbridge; only the administrator may type one.
+  const weightsLocked = !hasRole(profile, ["admin"]);
   const canResolve = hasRole(profile, TICKET_RESOLVERS);
   const needsSecondWeight = (t.gross_kg === null || t.tare_kg === null) && !["cancelled", "duplicate"].includes(t.status);
 
@@ -331,14 +334,19 @@ async function TicketDetail({ id, closeHref }: { id: string; closeHref: string }
           </div>
         </div>
 
+        <Link href={`/weighbridge/slip/${t.id}`} className="btn-secondary">
+          Print weighment slip
+        </Link>
+
         {needsSecondWeight && canCapture && (
           <form action={completeWeighing} className="space-y-2 rounded-lg border border-slate-200 p-3">
             <input type="hidden" name="id" value={t.id} />
             <div className="text-sm font-medium">Record second weighing</div>
+            <ScaleReader targets={t.gross_kg === null ? [{ id: `g-${t.id}`, label: "gross", key: "F1" }] : [{ id: `t-${t.id}`, label: "tare", key: "F2" }]} />
             <div className="flex items-end gap-2">
-              {t.gross_kg === null && <WeightInput id={`g-${t.id}`} name="gross_kg" label="Gross" required />}
-              {t.tare_kg === null && <WeightInput id={`t-${t.id}`} name="tare_kg" label="Tare" required />}
-              <button className="btn-primary">Save</button>
+              {t.gross_kg === null && <WeightInput id={`g-${t.id}`} name="gross_kg" label="Gross" required locked={weightsLocked} />}
+              {t.tare_kg === null && <WeightInput id={`t-${t.id}`} name="tare_kg" label="Tare" required locked={weightsLocked} />}
+              <button className="btn-primary">Save + print slip</button>
             </div>
           </form>
         )}

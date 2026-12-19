@@ -6,21 +6,52 @@ import { TICKET_CAPTURERS } from "@/lib/roles";
 import { Card, Flash, Note, PageHeader } from "@/components/ui";
 import { WeightInput } from "@/components/weight-input";
 import { LiveWeight } from "@/components/live-weight";
+import { RecallTicket, type PendingTicket } from "@/components/recall-ticket";
+import { dateTime } from "@/lib/format";
+import { ScaleReader } from "@/components/scale-reader";
 import { captureTicket } from "../actions";
 
 export default async function CaptureTicketPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const { supabase, profile } = await requireModule("weighbridge");
   if (!hasRole(profile, TICKET_CAPTURERS)) redirect("/weighbridge");
   const { error } = await searchParams;
+  // Weights come from the weighbridge; only the administrator may type one.
+  const locked = !hasRole(profile, ["admin"]);
 
   // Open saudas come through weighbridge_open_saudas(): the operator cannot read the orders
   // themselves (they carry rates), only what he needs to pick one.
-  const [pos, sos, parties, brokers] = await Promise.all([
+  const [pos, sos, parties, brokers, waiting, lastRst] = await Promise.all([
     supabase.rpc("weighbridge_open_saudas", { p_direction: "inbound" }),
     supabase.rpc("weighbridge_open_saudas", { p_direction: "outbound" }),
     supabase.from("parties").select("id, name, kind").eq("active", true).order("name"),
     supabase.from("brokers").select("id, name").eq("active", true).order("name"),
+    // Trucks weighed once: F3 recalls one for its second weight.
+    supabase
+      .from("weighbridge_tickets")
+      .select("id, rst, vehicle_no, gross_kg, tare_kg, weighed_at")
+      .or("gross_kg.is.null,tare_kg.is.null")
+      .not("status", "in", "(cancelled,duplicate)")
+      .order("weighed_at", { ascending: false })
+      .limit(100),
+    // The RST runs on from the last ticket of the open cycle.
+    supabase
+      .from("weighbridge_tickets")
+      .select("rst, rst_cycles!inner(ends_on)")
+      .is("rst_cycles.ends_on", null)
+      .order("rst", { ascending: false })
+      .limit(1),
   ]);
+  const nextRst = lastRst.data?.[0]?.rst ? Number(lastRst.data[0].rst) + 1 : undefined;
+  const pending: PendingTicket[] = ((waiting.data ?? []) as { id: string; rst: number; vehicle_no: string; gross_kg: number | null; tare_kg: number | null; weighed_at: string }[]).map(
+    (t) => ({
+      id: t.id,
+      rst: t.rst,
+      vehicle_no: t.vehicle_no,
+      first: t.gross_kg !== null ? "Gross" : "Tare",
+      kg: Number(t.gross_kg ?? t.tare_kg ?? 0),
+      at: dateTime(t.weighed_at),
+    }),
+  );
   type Sauda = { line_id: string; order_no: string; party_id: string | null; party: string | null; broker_id: string | null; broker: string | null; variety: string };
   const toSauda = (r: Sauda): TicketSauda => ({
     line_id: r.line_id,
@@ -36,13 +67,14 @@ export default async function CaptureTicketPage({ searchParams }: { searchParams
 
   return (
     <>
-      <PageHeader title="Capture ticket" description="Enter the weighbridge slip as printed, in quintals. The sauda, party and broker are recorded here and carried into QC. " />
+      <PageHeader title="Capture ticket" description="Connect the weighbridge to take the weight straight from the machine, then press F1 for gross or F2 for tare. Only the administrator can type a weight. The sauda, party and broker are recorded here and carried into QC." />
       <Flash error={error} />
       <Card className="max-w-2xl">
         <form action={captureTicket} className="grid gap-4 p-5 sm:grid-cols-2">
+          <RecallTicket tickets={pending} />
           <div>
             <label className="label" htmlFor="rst">RST number *</label>
-            <input id="rst" name="rst" type="number" min="1" step="1" inputMode="numeric" className="input" required autoFocus />
+            <input id="rst" name="rst" type="number" min="1" step="1" inputMode="numeric" className="input" defaultValue={nextRst} required autoFocus />
           </div>
           <div>
             <label className="label" htmlFor="vehicle_no">Vehicle number *</label>
@@ -60,9 +92,15 @@ export default async function CaptureTicketPage({ searchParams }: { searchParams
             <input id="weighed_at" name="weighed_at" type="datetime-local" className="input" />
             <p className="mt-1 text-xs text-slate-500">Leave empty for now.</p>
           </div>
+          <ScaleReader
+            targets={[
+              { id: "gross_kg", label: "gross", key: "F1" },
+              { id: "tare_kg", label: "tare", key: "F2" },
+            ]}
+          />
           <LiveWeight />
-          <WeightInput id="gross_kg" name="gross_kg" label="Gross weight" />
-          <WeightInput id="tare_kg" name="tare_kg" label="Tare weight" />
+          <WeightInput id="gross_kg" name="gross_kg" label="Gross weight" locked={locked} />
+          <WeightInput id="tare_kg" name="tare_kg" label="Tare weight" locked={locked} />
           <div className="sm:col-span-2">
             <Note>
               Inbound trucks are usually weighed gross first; outbound trucks tare first. Enter what is on the slip — the second weight
@@ -81,6 +119,19 @@ export default async function CaptureTicketPage({ searchParams }: { searchParams
                 <option key={v} value={v} />
               ))}
             </datalist>
+          </div>
+          <div>
+            <label className="label" htmlFor="material">Material / item</label>
+            <input id="material" name="material" className="input" list="materials" placeholder="Paddy, rice, bran…" />
+            <datalist id="materials">
+              {["Paddy", "Hybrid Paddy", "Rice", "Bran"].map((v) => (
+                <option key={v} value={v} />
+              ))}
+            </datalist>
+          </div>
+          <div>
+            <label className="label" htmlFor="charges">Weighing charges (₹)</label>
+            <input id="charges" name="charges" type="number" min="0" step="1" inputMode="numeric" className="input" />
           </div>
           <div className="sm:col-span-2">
             <label className="label" htmlFor="source_payload">SMS text / remarks</label>

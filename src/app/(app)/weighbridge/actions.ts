@@ -20,6 +20,8 @@ export async function captureTicket(fd: FormData) {
   if (!vehicle) back("/weighbridge/capture", { error: "Vehicle number is required" });
   if (direction !== "inbound" && direction !== "outbound") back("/weighbridge/capture", { error: "Choose inbound or outbound" });
   if (Number.isNaN(gross) || Number.isNaN(tare)) back("/weighbridge/capture", { error: "Weights must be numbers" });
+  const charges = optNum(fd, "charges");
+  if (Number.isNaN(charges) || (charges !== null && charges < 0)) back("/weighbridge/capture", { error: "Charges must be a number" });
   if (gross === null && tare === null) back("/weighbridge/capture", { error: "Enter at least the first weight" });
   // The QC man no longer picks these, so the ticket carries them. Party and broker are optional
   // (no broker = no brokerage; the party may not be known yet).
@@ -42,6 +44,8 @@ export async function captureTicket(fd: FormData) {
       weighed_at: weighedAt ? new Date(`${weighedAt}:00+05:30`).toISOString() : new Date().toISOString(),
       capture_method: "manual",
       source_payload: optStr(fd, "source_payload"),
+      material: optStr(fd, "material"),
+      charges,
       party_id: poLine ? null : party,
       broker_id: poLine ? null : broker,
     })
@@ -73,7 +77,8 @@ export async function completeWeighing(fd: FormData) {
   const { error } = await supabase.rpc("complete_weighing", { p_ticket: id, p_gross: gross, p_tare: tare });
   if (error) back(path, { error });
   revalidatePath("/weighbridge");
-  back(path, { notice: "Second weighing recorded" });
+  // "Save + Ticket": straight to the weighment slip, print dialog open.
+  redirect(`/weighbridge/slip/${id}?print=1`);
 }
 
 export async function acceptTicket(fd: FormData) {
