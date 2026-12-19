@@ -2030,6 +2030,68 @@ async function main() {
       (tx) => tx.query("select public.edit_sales_order($1, '{}'::jsonb, $2::jsonb)", [s16.id, JSON.stringify([{ variety_id: ids.IR64, ordered_kg: 5000 }])]), /cannot be removed/);
   }
 
+  console.log("\nClient 20 Dec: store room (items, in / out log)");
+  {
+    const cust = randomUUID();
+    await db.query("insert into auth.users (id, email) values ($1, 'store@test.local')", [cust]);
+    await db.query("update public.profiles set role = 'store_custodian', plant_id = $2 where id = $1", [cust, PLANT]);
+    const res = await as(cust, (tx) => one(tx, "select public.store_import($1::jsonb) as r", [JSON.stringify([
+      { item_no: "40MM", store_no: "1", box_no: "", qty: "11", item_name: "Steam valve" },
+      { item_no: "50MM", store_no: "1", qty: "2", item_name: "Gate valve" },
+      { item_no: "50MM", store_no: "1", qty: "1", item_name: "Ball valve" },
+      { item_no: "", store_no: "1", qty: "1", item_name: "No number" },
+    ])]));
+    check("the Google Sheet rows come in (same item number, different item names are separate)", res.r.added === 3 && res.r.not_read === 1, JSON.stringify(res.r));
+    const again = await as(cust, (tx) => one(tx, "select public.store_import($1::jsonb) as r", [JSON.stringify([{ item_no: "40mm", store_no: "1", qty: "99", item_name: "steam valve" }])]));
+    check("importing again does not add the same item twice or change its stock", again.r.already_there === 1 && again.r.added === 0, JSON.stringify(again.r));
+    const sv = await one(db, "select * from public.store_items where item_name = 'STEAM VALVE' and item_no = '40MM'");
+    check("opening stock 11, with an opening entry in the log", Number(sv.qty) === 11 && !!(await one(db, "select 1 as x from public.store_entries where item_id = $1 and direction = 'opening' and qty = 11", [sv.id])));
+    const no = (await as(cust, (tx) => one(tx, "select public.store_entry($1, 'out', 3, 'Ramesh fitter', 'Boiler line') as n", [sv.id]))).n;
+    let e = await one(db, "select * from public.store_entries where entry_no = $1", [no]);
+    check("3 taken out by Ramesh: stock 8, the log shows who took it", /^ST-\d{5}$/.test(no) && Number(e.balance_after) === 8 && e.taken_by === "Ramesh fitter" && e.entered_by === cust,
+      JSON.stringify(e));
+    await as(cust, (tx) => tx.query("select public.store_entry($1, 'in', 5, 'From Lucknow supplier')", [sv.id]));
+    check("5 came in: stock 13", Number((await one(db, "select qty from public.store_items where id = $1", [sv.id])).qty) === 13);
+    await expectError("cannot take out more than is in the store", cust, (tx) => tx.query("select public.store_entry($1, 'out', 50, 'Ramesh')", [sv.id]), /Only 13/);
+    await expectError("taking out needs a name", cust, (tx) => tx.query("select public.store_entry($1, 'out', 1, '')", [sv.id]), /who is taking/);
+    await expectError("the weighbridge operator cannot use the store room", users.weighbridge_operator,
+      (tx) => tx.query("select public.store_entry($1, 'out', 1, 'x')", [sv.id]), /PERMISSION_DENIED/);
+    check("…nor see it", (await as(users.weighbridge_operator, (tx) => all(tx, "select * from public.store_items"))).length === 0);
+    let direct = "";
+    try { await as(cust, (tx) => tx.query("update public.store_items set qty = 100 where id = $1", [sv.id])); } catch (err) { direct = err.message; }
+    check("stock cannot be changed directly, only by entries", Number((await one(db, "select qty from public.store_items where id = $1", [sv.id])).qty) === 13, direct);
+    const sum = await one(db, "select sum(case direction when 'out' then -qty else qty end) as s from public.store_entries where item_id = $1", [sv.id]);
+    check("the log adds up to the stock", Number(sum.s) === 13, sum.s);
+  }
+
+  console.log("\nGo-live clean-up script (supabase/cleanup_2026-12-20_clear_truck_data.sql)");
+  {
+    // The test data has production made from truck paddy; the script refuses that, so check the refusal first.
+    let refused = "";
+    try { await db.exec(readFileSync(join(root, "supabase/cleanup_2026-12-20_clear_truck_data.sql"), "utf8")); } catch (err) { refused = err.message; await db.exec("rollback"); }
+    const hasProd = Number((await one(db, "select count(*) as n from public.production_batches where source_qc_line_id is not null")).n) > 0;
+    check("stops (and deletes nothing) if production used paddy from the trucks", !hasProd || (/Production batches/.test(refused) && Number((await one(db, "select count(*) as n from public.weighbridge_tickets")).n) > 0), refused);
+    // Remove the test production so the clean-up itself can be tried.
+    for (const t of ["production_faults", "milling_stage_events", "batch_quantity_ledger", "batch_events", "batch_inputs", "production_batches"]) {
+      await db.exec(`alter table public.${t} disable trigger user; delete from public.${t}; alter table public.${t} enable trigger user;`);
+    }
+    await db.exec("alter table public.stock_movements disable trigger user; delete from public.stock_movements where reference_type is distinct from 'qc_inbound' and reference_type is distinct from 'qc_outbound'; alter table public.stock_movements enable trigger user;");
+    const before = await one(db, "select (select count(*) from public.purchase_orders) as po, (select count(*) from public.sales_orders) as so, (select count(*) from public.parties) as pa, (select count(*) from public.payments) as pay, (select count(*) from public.weighbridge_tickets) as t");
+    await db.exec(readFileSync(join(root, "supabase/cleanup_2026-12-20_clear_truck_data.sql"), "utf8"));
+    const after = await one(db, `select (select count(*) from public.weighbridge_tickets) as t, (select count(*) from public.qc_inbound) + (select count(*) from public.qc_outbound) as qc,
+      (select count(*) from public.purchase_slips) as slips, (select count(*) from public.transport_trips) as trips, (select count(*) from public.stock_movements) as mv,
+      (select count(*) from public.labour_entries where source <> 'manual') as lab,
+      (select count(*) from public.purchase_orders) as po, (select count(*) from public.sales_orders) as so, (select count(*) from public.parties) as pa, (select count(*) from public.payments) as pay`);
+    check(`all ${before.t} trucks and everything from them are gone`, Number(after.t) === 0 && Number(after.qc) === 0 && Number(after.slips) === 0 && Number(after.trips) === 0 && Number(after.mv) === 0 && Number(after.lab) === 0, JSON.stringify(after));
+    check("orders, parties and payments are kept", after.po === before.po && after.so === before.so && after.pa === before.pa && after.pay === before.pay, JSON.stringify({ before, after }));
+    const del = await db.query("delete from public.weighbridge_tickets where false").catch(() => null);
+    let locked = "";
+    try { await db.exec("insert into public.weighbridge_tickets (plant_id, rst, vehicle_no, direction, gross_kg, weighed_at) values ('00000000-0000-0000-0000-000000000001', 1, 'X', 'inbound', 1000, now()); delete from public.weighbridge_tickets;"); } catch (err) { locked = err.message; }
+    check("the no-delete locks are back on afterwards", /cannot be edited or deleted/.test(locked), locked || String(del));
+    const nums = await one(db, "select nextval('public.transport_trip_seq') as tr, nextval('public.purchase_slip_seq') as slip, nextval('public.dispatch_no_seq') as d");
+    check("numbering starts again (TR 1, slip 1, dispatch 3001)", Number(nums.tr) === 1 && Number(nums.slip) === 1 && Number(nums.d) === 3001, JSON.stringify(nums));
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 }

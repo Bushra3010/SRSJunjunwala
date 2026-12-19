@@ -120,7 +120,7 @@ const SECTIONS: { title: string; items: Item[] }[] = [
           { key: "processing", href: "/production/reports", label: "Reports" },
         ],
       },
-      { key: "stores", href: "/stores", label: "Stores & Repairs", icon: Wrench },
+      { key: "stores", href: "/stores", label: "Store Room", icon: Wrench },
       { key: "reports", href: "/reports", label: "Reports", icon: BarChart3 },
     ],
   },
