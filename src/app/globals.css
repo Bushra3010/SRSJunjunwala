@@ -121,6 +121,14 @@ body {
   background-size: 5px 5px;
 }
 
+/* QC receiving line on a paddy slip: shown only while "Include QC data" is ticked. */
+.slip-qc {
+  display: none;
+}
+html[data-slip-qc="1"] .slip-qc {
+  display: block;
+}
+
 /* ---- Printing: only the purchase slip -------------------------------------- */
 @media print {
   @page {

@@ -13,8 +13,30 @@ function rateSplit(slip: Slip) {
   return Math.abs(blend - Number(slip.rate_per_qtl ?? -1)) < 0.006 ? parts : null;
 }
 
-export function SlipDocument({ slip, lines }: { slip: Slip; lines: SlipLine[] }) {
+/** Paddy slips only: rice and wheat slips never carry the receiving line. */
+export function isPaddySlip(slip: Pick<Slip, "variety">) {
+  return !/rice|wheat/i.test(slip.variety ?? "");
+}
+
+export type SlipWeights = { gross_kg: number | null; tare_kg: number | null };
+
+export function SlipDocument({ slip, lines, weights }: { slip: Slip; lines: SlipLine[]; weights?: SlipWeights | null }) {
   const split = rateSplit(slip);
+  const claim = lines.find((l) => l.code === "claim");
+  const claimText = [claim && !claim.pending && Number(claim.amount) > 0 ? rs(claim.amount) : null, slip.claim_details].filter(Boolean).join(" · ") || "None";
+  // The QC result as one receiving line. Hidden until "Include QC data" is ticked (see SlipPrintOptions).
+  const receiving: [string, string][] = [
+    ["Party", slip.parties?.name ?? "—"],
+    ["Broker", slip.brokers?.name ?? "—"],
+    ["Moisture", slip.moisture_pct != null ? `${slip.moisture_pct}%` : "—"],
+    ["Bags", slip.bag_status ? (slip.bag_status === "received" ? "Received" : "Returned") : "—"],
+    ["Accepted", String(slip.bags_total - slip.bags_rejected)],
+    ["Rejected", String(slip.bags_rejected)],
+    ["Claim", claimText],
+    ...(weights?.gross_kg != null && weights.tare_kg != null
+      ? ([["Gross", `${qtl(weights.gross_kg)} q`], ["Tare", `${qtl(weights.tare_kg)} q`]] as [string, string][])
+      : []),
+  ];
   const cell = "border border-[#1b1b1b] px-2.5 py-1.5";
   return (
     <article className="slip-doc mx-auto w-full max-w-[720px] bg-white p-4 text-[13px] text-black sm:p-6" aria-label={`Purchase slip ${slip.slip_no}`}>
@@ -120,6 +142,18 @@ export function SlipDocument({ slip, lines }: { slip: Slip; lines: SlipLine[] })
           </tr>
         </tbody>
       </table>
+
+      {isPaddySlip(slip) && (
+        <p className="slip-qc mt-2 border border-[#1b1b1b] px-2.5 py-1.5 text-[12px] leading-relaxed">
+          <b className="mr-2 tracking-wide">RECEIVING</b>
+          {receiving.map(([k, v], i) => (
+            <span key={k}>
+              {i > 0 && " · "}
+              {k}: <b className={k === "Party" || k === "Broker" ? "uppercase" : ""}>{v}</b>
+            </span>
+          ))}
+        </p>
+      )}
 
       <dl className="mt-2 grid grid-cols-2 gap-x-4 text-[11px] text-[#444] sm:grid-cols-4">
         <div>

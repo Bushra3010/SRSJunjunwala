@@ -1290,8 +1290,8 @@ async function main() {
       await as(users.weighbridge_operator, (tx) => tx.query("select public.set_ticket_parties($1, null, null, $2)", [tk.id, po]));
       const qid = (await as(users.qc_unloading, (tx) => one(tx, "select public.start_qc_inbound($1) as id", [tk.id]))).id;
       await as(users.qc_unloading, async (tx) => {
-        await tx.query("update public.qc_inbound set location_id = $2, bag_status = 'received', claim_basis = $3, claim_rate = $4, claim_amount = $5, claim_details = $6 where id = $1",
-          [qid, loc2, claim.basis, claim.rate ?? null, claim.amount ?? 0, claim.reason]);
+        await tx.query("update public.qc_inbound set location_id = $2, bag_status = 'received', claim_basis = $3, claim_rate = $4, claim_amount = $5, claim_details = $6, claim_bags = $7 where id = $1",
+          [qid, loc2, claim.basis, claim.rate ?? null, claim.amount ?? 0, claim.reason, claim.bags ?? null]);
         await tx.query("insert into public.qc_inbound_lines (qc_id, line_no, variety_id, po_line_id, moisture_pct, sacks_received) values ($1, 1, $2, $3, 16.2, 240)", [qid, variety, po]);
         await tx.query("select public.submit_qc_inbound($1)", [qid]);
       });
@@ -1312,6 +1312,11 @@ async function main() {
     const b = await truck(6602, ir, { basis: "total", amount: 5000, reason: "Discolour" });
     check("another variety keeps the default rates (moisture 0.2%, cash discount 2%)", Number(b.ls.moisture.rate) === 0.2 && Number(b.ls.cash_discount.rate) === 2);
     check("claim total: Rs 5,000 with the reason", b.ls.claim.basis === "manual" && Number(b.ls.claim.amount) === 5000 && b.ls.claim.note === "Discolour");
+    // 120 q on 240 bags = 50 kg a bag; 40 bags = 20 q; x Rs 100/q = Rs 2,000.
+    const c = await truck(6603, ir, { basis: "per_qtl_bags", rate: 100, bags: 40, reason: "Discolour" });
+    check("claim per quintal on 40 of 240 bags: 40 x 50 kg = 20 q x Rs 100 = Rs 2,000, with the working",
+      c.ls.claim.basis === "manual" && Number(c.ls.claim.amount) === 2000 && c.ls.claim.note === "40 bags x 50.00 kg = 20.00 q @ 100/q · Discolour" && Number(c.sl.total_deductions) > 2000,
+      JSON.stringify(c.ls.claim));
     check("the slip remembers which variety's rates it used", a.sl.params.variety_id === hyb && !b.sl.params.variety_id);
     await as(users.admin, (tx) => tx.query("update public.variety_slip_params set params = '{}' where variety_id = $1", [hyb]));
     const again = await one(db, "select rate from public.purchase_slip_lines where slip_id = $1 and code = 'cash_discount'", [a.sl.id]);

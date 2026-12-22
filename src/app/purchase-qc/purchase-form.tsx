@@ -15,7 +15,9 @@ export type PurchaseInitial = {
   passed: string;
   rejected: string;
   claim_details: string;
-  claim_basis: "per_qtl" | "total";
+  claim_basis: "per_qtl" | "per_qtl_bags" | "total";
+  /** Bags the claim is on, for "per quintal on some bags". */
+  claim_bags: string;
   claim_amount: string;
   notes: string;
 };
@@ -69,6 +71,9 @@ export function PurchaseForm({
   const passed = Number(f.passed) || 0;
   const rejected = Number(f.rejected) || 0;
   const total = passed + rejected;
+  const perQ = f.claim_basis !== "total";
+  const onBags = f.claim_basis === "per_qtl_bags";
+  const claimBags = Number(f.claim_bags) || 0;
 
   return (
     <form action={action} className="space-y-6">
@@ -164,10 +169,11 @@ export function PurchaseForm({
       <Section n="04" title="Additional claim">
         <div className="space-y-3 rounded-2xl bg-white p-4 shadow-sm">
           <p className="text-[12px] font-bold tracking-wide text-[#475569] uppercase">Deduct as</p>
-          <div className="grid grid-cols-2 gap-1 rounded-xl bg-[#eef1f6] p-1" role="radiogroup" aria-label="Claim deducted as">
+          <div className="grid grid-cols-3 gap-1 rounded-xl bg-[#eef1f6] p-1" role="radiogroup" aria-label="Claim deducted as">
             {(
               [
-                ["per_qtl", "₹ per quintal"],
+                ["per_qtl", "₹ / q, full truck"],
+                ["per_qtl_bags", "₹ / q, some bags"],
                 ["total", "₹ total amount"],
               ] as const
             ).map(([b, label]) => (
@@ -177,21 +183,37 @@ export function PurchaseForm({
                 role="radio"
                 aria-checked={f.claim_basis === b}
                 onClick={() => set({ claim_basis: b })}
-                className={`min-h-12 rounded-lg text-[15px] font-extrabold ${f.claim_basis === b ? "bg-[#13284b] text-white shadow" : "text-[#13284b]"}`}
+                className={`min-h-12 rounded-lg px-1 text-[13px] leading-tight font-extrabold ${f.claim_basis === b ? "bg-[#13284b] text-white shadow" : "text-[#13284b]"}`}
               >
                 {label}
               </button>
             ))}
           </div>
+          {onBags && (
+            <label className="block text-[13px] font-bold">
+              Bags the claim is on
+              <input
+                name="claim_bags"
+                type="number"
+                inputMode="numeric"
+                min="0"
+                step="1"
+                placeholder="e.g. 40"
+                className={`${big} mt-1`}
+                value={f.claim_bags}
+                onChange={(e) => set({ claim_bags: e.target.value })}
+              />
+            </label>
+          )}
           <label className="block text-[13px] font-bold">
-            {f.claim_basis === "per_qtl" ? "Deduction per quintal (₹/q)" : "Total deduction (₹)"}
+            {perQ ? "Deduction per quintal (₹/q)" : "Total deduction (₹)"}
             <input
               name="claim_amount"
               type="number"
               inputMode="decimal"
               min="0"
-              step={f.claim_basis === "per_qtl" ? "0.01" : "1"}
-              placeholder={f.claim_basis === "per_qtl" ? "e.g. 200" : "e.g. 5000"}
+              step={perQ ? "0.01" : "1"}
+              placeholder={perQ ? "e.g. 200" : "e.g. 5000"}
               className={`${big} mt-1`}
               value={f.claim_amount}
               onChange={(e) => set({ claim_amount: e.target.value })}
@@ -208,11 +230,14 @@ export function PurchaseForm({
               onChange={(e) => set({ claim_details: e.target.value })}
             />
           </label>
+          {onBags && claimBags > passed && <p className="text-[13px] font-semibold text-[#a11a1a]">Only {passed} bags are accepted.</p>}
           {Number(f.claim_amount) > 0 && (
             <p className="text-[13px] font-semibold text-[#a11a1a]">
-              {f.claim_basis === "per_qtl"
-                ? `₹${Number(f.claim_amount).toLocaleString("en-IN")} per quintal of net weight comes off the slip`
-                : `₹${Number(f.claim_amount).toLocaleString("en-IN")} comes off the slip`}
+              {onBags
+                ? `₹${Number(f.claim_amount).toLocaleString("en-IN")} per quintal on ${claimBags} bags, at the truck's average bag weight (net weight ÷ ${passed || "accepted"} bags)`
+                : perQ
+                  ? `₹${Number(f.claim_amount).toLocaleString("en-IN")} per quintal of net weight comes off the slip`
+                  : `₹${Number(f.claim_amount).toLocaleString("en-IN")} comes off the slip`}
               {f.claim_details.trim() ? ` · ${f.claim_details.trim()}` : ""}
             </p>
           )}
@@ -255,7 +280,8 @@ export function PurchaseForm({
               <dt className="text-[#b9c6dc]">Claim</dt>
               <dd className="text-right font-bold tabular-nums">
                 ₹{Number(f.claim_amount).toLocaleString("en-IN")}
-                {f.claim_basis === "per_qtl" ? " / q" : ""}
+                {perQ ? " / q" : ""}
+                {onBags ? ` on ${claimBags} bags` : ""}
               </dd>
             </>
           )}

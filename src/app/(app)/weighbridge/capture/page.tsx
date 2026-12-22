@@ -9,14 +9,16 @@ import { LiveWeight } from "@/components/live-weight";
 import { RecallTicket, type PendingTicket } from "@/components/recall-ticket";
 import { dateTime } from "@/lib/format";
 import { ScaleReader } from "@/components/scale-reader";
-import { captureTicket } from "../actions";
+import { ManualUnlock } from "@/components/manual-unlock";
+import { VehicleCharges } from "@/components/vehicle-charges";
+import { captureTicket, verifyAdminPassword } from "../actions";
 
 export default async function CaptureTicketPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const { supabase, profile } = await requireModule("weighbridge");
   if (!hasRole(profile, TICKET_CAPTURERS)) redirect("/weighbridge");
   const { error } = await searchParams;
-  // Weights come from the weighbridge; only the administrator may type one.
-  const locked = !hasRole(profile, ["admin"]);
+  // Weights come from the weighbridge; typing one needs an administrator's password (ManualUnlock).
+  const locked = true;
 
   // Open saudas come through weighbridge_open_saudas(): the operator cannot read the orders
   // themselves (they carry rates), only what he needs to pick one.
@@ -67,18 +69,28 @@ export default async function CaptureTicketPage({ searchParams }: { searchParams
 
   return (
     <>
-      <PageHeader title="Capture ticket" description="Connect the weighbridge to take the weight straight from the machine, then press F1 for gross or F2 for tare. Only the administrator can type a weight. The sauda, party and broker are recorded here and carried into QC." />
+      <PageHeader title="Capture ticket" description="Connect the weighbridge to take the weight straight from the machine, then press F1 for gross or F2 for tare. The RST number is given automatically. Typing a weight needs the administrator's password. The sauda, party and broker are recorded here and carried into QC." />
       <Flash error={error} />
       <Card className="max-w-2xl">
         <form action={captureTicket} className="grid gap-4 p-5 sm:grid-cols-2">
           <RecallTicket tickets={pending} />
           <div>
-            <label className="label" htmlFor="rst">RST number *</label>
-            <input id="rst" name="rst" type="number" min="1" step="1" inputMode="numeric" className="input" defaultValue={nextRst} required autoFocus />
+            <label className="label" htmlFor="rst">RST number{nextRst ? " · automatic" : " *"}</label>
+            {nextRst ? (
+              <>
+                <input id="rst" name="rst" type="number" className="input bg-slate-100 font-semibold" value={nextRst} readOnly title="Given by the system: the next number of the open RST cycle." />
+                <p className="mt-1 text-xs text-slate-500">Given automatically. It cannot be changed.</p>
+              </>
+            ) : (
+              <>
+                <input id="rst" name="rst" type="number" min="1" step="1" inputMode="numeric" className="input" required autoFocus />
+                <p className="mt-1 text-xs text-slate-500">First ticket of this RST cycle: enter the starting number. After this it runs on by itself.</p>
+              </>
+            )}
           </div>
           <div>
             <label className="label" htmlFor="vehicle_no">Vehicle number *</label>
-            <input id="vehicle_no" name="vehicle_no" className="input uppercase" placeholder="KA 51 AB 7831" required />
+            <input id="vehicle_no" name="vehicle_no" className="input uppercase" placeholder="KA 51 AB 7831" required autoFocus={!!nextRst} />
           </div>
           <TicketParty
             purchaseSaudas={purchaseSaudas}
@@ -101,6 +113,7 @@ export default async function CaptureTicketPage({ searchParams }: { searchParams
           <LiveWeight />
           <WeightInput id="gross_kg" name="gross_kg" label="Gross weight" locked={locked} />
           <WeightInput id="tare_kg" name="tare_kg" label="Tare weight" locked={locked} />
+          <ManualUnlock verify={verifyAdminPassword} defaultEmail={hasRole(profile, ["admin"]) ? (profile.email ?? "") : ""} />
           <div className="sm:col-span-2">
             <Note>
               Inbound trucks are usually weighed gross first; outbound trucks tare first. Enter what is on the slip — the second weight
@@ -111,15 +124,7 @@ export default async function CaptureTicketPage({ searchParams }: { searchParams
             <label className="label" htmlFor="ticket_ref">Original ticket reference</label>
             <input id="ticket_ref" name="ticket_ref" className="input" placeholder="As printed on the slip" />
           </div>
-          <div>
-            <label className="label" htmlFor="vehicle_type">Vehicle type</label>
-            <input id="vehicle_type" name="vehicle_type" className="input" list="vehicle-types" placeholder="Truck, tractor trolley…" />
-            <datalist id="vehicle-types">
-              {["Truck", "Tractor trolley", "DCM / Canter", "Pickup", "Trailer"].map((v) => (
-                <option key={v} value={v} />
-              ))}
-            </datalist>
-          </div>
+          <VehicleCharges />
           <div>
             <label className="label" htmlFor="material">Material / item</label>
             <input id="material" name="material" className="input" list="materials" placeholder="Paddy, rice, bran…" />
@@ -128,10 +133,6 @@ export default async function CaptureTicketPage({ searchParams }: { searchParams
                 <option key={v} value={v} />
               ))}
             </datalist>
-          </div>
-          <div>
-            <label className="label" htmlFor="charges">Weighing charges (₹)</label>
-            <input id="charges" name="charges" type="number" min="0" step="1" inputMode="numeric" className="input" />
           </div>
           <div className="sm:col-span-2">
             <label className="label" htmlFor="source_payload">SMS text / remarks</label>

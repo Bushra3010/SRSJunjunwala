@@ -3,13 +3,35 @@
 import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { createClient as createPlainClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
-import { getPlantId } from "@/lib/auth";
+import { supabaseEnv } from "@/lib/supabase/env";
+import { getPlantId, getSession, hasRole } from "@/lib/auth";
+import { TICKET_CAPTURERS } from "@/lib/roles";
 import { back, optNum, optStr, str } from "@/lib/actions";
 import { KEY_PREFIX, hashKey } from "@/lib/weighbridge-api";
 
+/**
+ * Manual weight entry: an administrator proves it with their own sign-in. The check runs on a
+ * separate client that keeps no session, so whoever is signed in on this computer stays signed in.
+ */
+export async function verifyAdminPassword(email: string, password: string): Promise<{ ok: boolean; error?: string; name?: string }> {
+  const session = await getSession();
+  if (!session?.profile?.active || !hasRole(session.profile, TICKET_CAPTURERS)) return { ok: false, error: "Not allowed" };
+  const env = supabaseEnv();
+  if (!env || !email || !password) return { ok: false, error: "Enter the administrator's email and password" };
+  const admin = createPlainClient(env.url, env.key, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
+  const { data, error } = await admin.auth.signInWithPassword({ email, password });
+  if (error || !data.user) return { ok: false, error: "Wrong email or password" };
+  const { data: p } = await admin.from("profiles").select("full_name, role, extra_roles, active").eq("id", data.user.id).maybeSingle();
+  await admin.auth.signOut({ scope: "local" });
+  const roles = p?.active ? [p.role, ...((p.extra_roles as string[] | null) ?? [])] : [];
+  if (!roles.includes("admin")) return { ok: false, error: "This person is not an administrator" };
+  return { ok: true, name: (p?.full_name as string) || email };
+}
+
 export async function captureTicket(fd: FormData) {
-  const rst = Number(str(fd, "rst"));
+  let rst = Number(str(fd, "rst"));
   const vehicle = str(fd, "vehicle_no");
   const direction = str(fd, "direction");
   const gross = optNum(fd, "gross_kg");
@@ -30,6 +52,17 @@ export async function captureTicket(fd: FormData) {
   const poLine = optStr(fd, "po_line_id");
 
   const supabase = await createClient();
+  // The RST is not the operator's to choose: it runs on from the last ticket of the open cycle.
+  // Only the first ticket of a cycle takes the number entered.
+  const { data: last } = await supabase
+    .from("weighbridge_tickets")
+    .select("rst, rst_cycles!inner(ends_on)")
+    .is("rst_cycles.ends_on", null)
+    .order("rst", { ascending: false })
+    .limit(1);
+  if (last?.[0]?.rst) rst = Number(last[0].rst) + 1;
+  const manualBy = optStr(fd, "manual_by");
+  const remarks = [optStr(fd, "source_payload"), manualBy ? `Manual entry unlocked by ${manualBy}` : null].filter(Boolean).join("\n") || null;
   const { data, error } = await supabase
     .from("weighbridge_tickets")
     .insert({
@@ -43,7 +76,7 @@ export async function captureTicket(fd: FormData) {
       ticket_ref: optStr(fd, "ticket_ref"),
       weighed_at: weighedAt ? new Date(`${weighedAt}:00+05:30`).toISOString() : new Date().toISOString(),
       capture_method: "manual",
-      source_payload: optStr(fd, "source_payload"),
+      source_payload: remarks,
       material: optStr(fd, "material"),
       charges,
       party_id: poLine ? null : party,

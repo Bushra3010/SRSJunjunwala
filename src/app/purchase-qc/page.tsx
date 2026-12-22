@@ -93,9 +93,10 @@ export default async function PurchaseQcPage({ searchParams }: { searchParams: P
               passed: line ? String(line.sacks_received - line.rejected_bags - line.returned_sacks) : "",
               rejected: line ? String(line.rejected_bags) : "0",
               claim_details: qc.claim_details ?? "",
-              claim_basis: qc.claim_basis === "per_qtl" ? "per_qtl" : "total",
+              claim_basis: qc.claim_basis === "per_qtl" || qc.claim_basis === "per_qtl_bags" ? qc.claim_basis : "total",
+              claim_bags: qc.claim_basis === "per_qtl_bags" && Number(qc.claim_bags) ? String(qc.claim_bags) : "",
               claim_amount:
-                qc.claim_basis === "per_qtl"
+                qc.claim_basis === "per_qtl" || qc.claim_basis === "per_qtl_bags"
                   ? Number(qc.claim_rate) ? String(qc.claim_rate) : ""
                   : Number(qc.claim_amount) ? String(qc.claim_amount) : "",
               notes: qc.notes ?? "",

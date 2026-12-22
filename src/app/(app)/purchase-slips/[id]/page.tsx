@@ -6,7 +6,8 @@ import { Card, Flash, Note, PageHeader } from "@/components/ui";
 import { AdminDelete } from "@/components/admin-delete";
 import { deleteSlip } from "@/lib/admin-delete-actions";
 import { PrintButton } from "@/components/print-button";
-import { SlipDocument } from "@/components/slip-document";
+import { SlipDocument, isPaddySlip, type SlipWeights } from "@/components/slip-document";
+import { SlipPrintOptions } from "@/components/slip-print-options";
 import { hasRole, requireModule } from "@/lib/auth";
 import { ACCOUNT_EDITORS, SLIP_SENDERS, canOpen, rolesOf } from "@/lib/roles";
 import { dateTime, todayIST } from "@/lib/format";
@@ -123,6 +124,12 @@ export default async function SlipPage({ params, searchParams }: { params: Promi
   const nextUrl = at >= 0 ? go(at + 1) : null;
   const here = fromList ? `/purchase-slips/${id}?${qs}` : `/purchase-slips/${id}`;
 
+  // Gross and tare for the receiving line on a paddy slip (left out when the ticket is not readable).
+  const paddy = isPaddySlip(slip);
+  const weights = paddy
+    ? (((await supabase.from("qc_inbound").select("weighbridge_tickets(gross_kg, tare_kg)").eq("id", slip.qc_id).maybeSingle()).data as unknown as { weighbridge_tickets: SlipWeights | null } | null)?.weighbridge_tickets ?? null)
+    : null;
+
   const voice = await loadVoiceNotes(supabase, slip.qc_id, profile.id);
 
   // How this truck came off its PO(s); a vehicle-PO deduction waits for the accountant.
@@ -149,7 +156,7 @@ export default async function SlipPage({ params, searchParams }: { params: Promi
               {slip.status}
               {slip.revision > 0 ? ` · rev ${slip.revision}` : ""}
             </span>
-            <PrintButton />
+            {paddy ? <SlipPrintOptions /> : <PrintButton />}
             {canEdit && (slip.status === "draft" || slip.status === "final") && (
               <Link href={`/purchase-slips/${id}?edit=1`} className="btn-secondary">
                 Edit slip
@@ -178,7 +185,7 @@ export default async function SlipPage({ params, searchParams }: { params: Promi
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
         <div className="card overflow-hidden">
-          <SlipDocument slip={slip} lines={lines} />
+          <SlipDocument slip={slip} lines={lines} weights={weights} />
         </div>
 
         <div className="no-print space-y-5">

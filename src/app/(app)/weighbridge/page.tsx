@@ -4,12 +4,14 @@ import { requireModule, hasRole } from "@/lib/auth";
 import { TICKET_CAPTURERS, TICKET_RESOLVERS } from "@/lib/roles";
 import { AdminDelete } from "@/components/admin-delete";
 import { deleteTruck } from "@/lib/admin-delete-actions";
-import { Badge, Card, Empty, Field, Flash, Note, PageHeader, StatusBadge, Tabs } from "@/components/ui";
-import { date, dateTime, wt, wtNum, startOfTodayIST } from "@/lib/format";
+import { Badge, Card, Empty, Field, Flash, Note, PageHeader, Stat, StatusBadge, Tabs } from "@/components/ui";
+import { PrintButton } from "@/components/print-button";
+import { date, dateTime, wt, wtNum, startOfTodayIST, todayIST } from "@/lib/format";
 import { WeightInput } from "@/components/weight-input";
 import { ScaleReader } from "@/components/scale-reader";
 import type { Ticket } from "@/lib/types";
-import { acceptTicket, cancelTicket, completeWeighing, revokeDevice, startCycle } from "./actions";
+import { ManualUnlock } from "@/components/manual-unlock";
+import { acceptTicket, cancelTicket, completeWeighing, revokeDevice, startCycle, verifyAdminPassword } from "./actions";
 import { NewDevice } from "./new-device";
 import { MachineStatusBadge, lastHeard, machineHint, machineState } from "@/components/machine-status";
 
@@ -22,6 +24,7 @@ type SP = {
   cycles?: string;
   page?: string;
   id?: string;
+  date?: string;
   error?: string;
   notice?: string;
 };
@@ -74,8 +77,10 @@ export default async function WeighbridgePage({ searchParams }: { searchParams: 
         active={tab}
         tabs={[
           { key: "register", label: "Ticket register", href: "/weighbridge" },
+          { key: "summary", label: "Day summary", href: "/weighbridge?tab=summary" },
           ...(hasRole(profile, TICKET_CAPTURERS)
             ? [
+                { key: "capture", label: "Capture ticket", href: "/weighbridge/capture" },
                 {
                   key: "assign",
                   label: (
@@ -103,6 +108,8 @@ export default async function WeighbridgePage({ searchParams }: { searchParams: 
 
       {tab === "machines" && hasRole(profile, ["admin", "management"]) ? (
         <MachinesTab isAdmin={hasRole(profile, ["admin"])} />
+      ) : tab === "summary" ? (
+        <DaySummary day={/^\d{4}-\d{2}-\d{2}$/.test(sp.date ?? "") ? sp.date! : todayIST()} />
       ) : tab === "cycles" ? (
         <CyclesTab cycles={cycles ?? []} canManage={hasRole(profile, ["admin", "management"])} />
       ) : (
@@ -112,6 +119,131 @@ export default async function WeighbridgePage({ searchParams }: { searchParams: 
         </div>
       )}
     </>
+  );
+}
+
+/** One day at the weighbridge: every truck weighed, the weights and the charges collected. */
+async function DaySummary({ day }: { day: string }) {
+  const { supabase } = await requireModule("weighbridge");
+  const from = new Date(`${day}T00:00:00+05:30`);
+  const to = new Date(from.getTime() + 86400_000);
+  const { data, error } = await supabase
+    .from("weighbridge_tickets")
+    .select("id, rst, vehicle_no, vehicle_type, direction, gross_kg, tare_kg, net_kg, status, weighed_at, material, charges, parties(name)")
+    .gte("weighed_at", from.toISOString())
+    .lt("weighed_at", to.toISOString())
+    .order("weighed_at");
+  type Row = {
+    id: string;
+    rst: number;
+    vehicle_no: string;
+    vehicle_type: string | null;
+    direction: "inbound" | "outbound";
+    gross_kg: number | null;
+    tare_kg: number | null;
+    net_kg: number | null;
+    status: string;
+    weighed_at: string;
+    material: string | null;
+    charges: number | null;
+    parties: { name: string } | null;
+  };
+  const all = (data ?? []) as unknown as Row[];
+  // Cancelled and duplicate tickets are listed but never counted.
+  const rows = all.filter((t) => !["cancelled", "duplicate"].includes(t.status));
+  const sum = (list: Row[], f: (t: Row) => number | null) => list.reduce((a, t) => a + Number(f(t) ?? 0), 0);
+  const inb = rows.filter((t) => t.direction === "inbound");
+  const out = rows.filter((t) => t.direction === "outbound");
+  const waiting = rows.filter((t) => t.gross_kg === null || t.tare_kg === null).length;
+  const charges = sum(rows, (t) => t.charges);
+  const rs = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+  const time = (v: string) => new Date(v).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" });
+
+  return (
+    <div className="space-y-5">
+      <form action="/weighbridge" className="no-print flex flex-wrap items-end gap-2">
+        <input type="hidden" name="tab" value="summary" />
+        <div>
+          <label className="label" htmlFor="date">Day</label>
+          <input id="date" name="date" type="date" className="input" defaultValue={day} max={todayIST()} />
+        </div>
+        <button className="btn-secondary">Show</button>
+        <PrintButton label="Print summary" />
+      </form>
+      {error && <Note>Could not load the day: {error.message}</Note>}
+      <div className="slip-doc space-y-5">
+        <Card title={`Weighbridge summary · ${date(day)}`}>
+          <div className="grid grid-cols-2 divide-x divide-y divide-line sm:grid-cols-3 xl:grid-cols-6 xl:divide-y-0">
+            <Stat label="Vehicles weighed" value={rows.length} sub={`${inb.length} in · ${out.length} out`} />
+            <Stat label="Waiting for 2nd weight" value={waiting} />
+            <Stat label="Net received (in)" value={wt(sum(inb, (t) => t.net_kg))} />
+            <Stat label="Net dispatched (out)" value={wt(sum(out, (t) => t.net_kg))} />
+            <Stat label="Weighing charges" value={rs(charges)} sub={`${rows.filter((t) => Number(t.charges) > 0).length} vehicles charged`} />
+            <Stat label="Cancelled / duplicate" value={all.length - rows.length} />
+          </div>
+        </Card>
+        <Card title="Tickets of the day">
+          {all.length === 0 ? (
+            <Empty>No truck was weighed on this day.</Empty>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>RST</th>
+                    <th>Time</th>
+                    <th>Vehicle</th>
+                    <th>Type</th>
+                    <th>Party</th>
+                    <th>Material</th>
+                    <th>In / out</th>
+                    <th className="text-right">Gross (q)</th>
+                    <th className="text-right">Tare (q)</th>
+                    <th className="text-right">Net (q)</th>
+                    <th className="text-right">Charges (₹)</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {all.map((t) => (
+                    <tr key={t.id} className={["cancelled", "duplicate"].includes(t.status) ? "text-slate-400 line-through" : ""}>
+                      <td className="font-semibold">
+                        <Link href={`/weighbridge?id=${t.id}`} className="hover:underline">
+                          {t.rst}
+                        </Link>
+                      </td>
+                      <td className="whitespace-nowrap">{time(t.weighed_at)}</td>
+                      <td className="whitespace-nowrap">{t.vehicle_no}</td>
+                      <td>{t.vehicle_type ?? "—"}</td>
+                      <td>{t.parties?.name ?? "—"}</td>
+                      <td>{t.material ?? "—"}</td>
+                      <td>{t.direction === "inbound" ? "In" : "Out"}</td>
+                      <td className="text-right tabular-nums">{wtNum(t.gross_kg)}</td>
+                      <td className="text-right tabular-nums">{wtNum(t.tare_kg)}</td>
+                      <td className="text-right tabular-nums">{wtNum(t.net_kg)}</td>
+                      <td className="text-right tabular-nums">{t.charges == null ? "—" : Number(t.charges).toLocaleString("en-IN")}</td>
+                      <td>
+                        <StatusBadge status={t.status} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="font-bold">
+                    <td colSpan={7}>Total ({rows.length} vehicles)</td>
+                    <td className="text-right tabular-nums">{wtNum(sum(rows, (t) => t.gross_kg))}</td>
+                    <td className="text-right tabular-nums">{wtNum(sum(rows, (t) => t.tare_kg))}</td>
+                    <td className="text-right tabular-nums">{wtNum(sum(rows, (t) => t.net_kg))}</td>
+                    <td className="text-right tabular-nums">{charges.toLocaleString("en-IN")}</td>
+                    <td />
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          )}
+        </Card>
+      </div>
+    </div>
   );
 }
 
@@ -268,7 +400,8 @@ async function TicketDetail({ id, closeHref }: { id: string; closeHref: string }
 
   const canCapture = hasRole(profile, TICKET_CAPTURERS);
   // Weights come from the weighbridge; only the administrator may type one.
-  const weightsLocked = !hasRole(profile, ["admin"]);
+  // Typing a weight needs an administrator's password (ManualUnlock).
+  const weightsLocked = true;
   const canResolve = hasRole(profile, TICKET_RESOLVERS);
   const needsSecondWeight = (t.gross_kg === null || t.tare_kg === null) && !["cancelled", "duplicate"].includes(t.status);
 
@@ -348,6 +481,7 @@ async function TicketDetail({ id, closeHref }: { id: string; closeHref: string }
               {t.tare_kg === null && <WeightInput id={`t-${t.id}`} name="tare_kg" label="Tare" required locked={weightsLocked} />}
               <button className="btn-primary">Save + print slip</button>
             </div>
+            <ManualUnlock verify={verifyAdminPassword} defaultEmail={hasRole(profile, ["admin"]) ? (profile.email ?? "") : ""} />
           </form>
         )}
 

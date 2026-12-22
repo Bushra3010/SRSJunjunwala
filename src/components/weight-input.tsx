@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { MANUAL_UNLOCK_EVENT } from "@/lib/weighing-charges";
 
 /**
  * A weight entered in quintals that posts kilograms.
@@ -17,7 +18,7 @@ export function WeightInput({
   defaultKg,
   required,
   min = "0",
-  locked,
+  locked: lockedProp,
 }: {
   id: string;
   name: string;
@@ -26,7 +27,7 @@ export function WeightInput({
   defaultKg?: string | number | null;
   required?: boolean;
   min?: string;
-  /** The weight can only come from the weighbridge; typing is for the administrator. */
+  /** The weight can only come from the weighbridge; typing needs the administrator's password (ManualUnlock). */
   locked?: boolean;
 }) {
   const [q, setQ] = useState(defaultKg == null || defaultKg === "" ? "" : String(Number(defaultKg) / 100));
@@ -39,6 +40,13 @@ export function WeightInput({
     window.addEventListener("wb-use-weight", onUse);
     return () => window.removeEventListener("wb-use-weight", onUse);
   }, [id]);
+  const [unlocked, setUnlocked] = useState(false);
+  useEffect(() => {
+    const on = () => setUnlocked(true);
+    window.addEventListener(MANUAL_UNLOCK_EVENT, on);
+    return () => window.removeEventListener(MANUAL_UNLOCK_EVENT, on);
+  }, []);
+  const locked = !!lockedProp && !unlocked;
   const n = Number(q);
   const valid = q.trim() !== "" && Number.isFinite(n);
   // 2 decimal places of a quintal is 1 kg / 100, which is finer than any scale here.
@@ -59,7 +67,7 @@ export function WeightInput({
         required={required}
         className={`input${locked ? " bg-slate-100" : ""}`}
         readOnly={locked}
-        title={locked ? "Locked. The weight comes from the weighbridge; only the administrator can type it." : undefined}
+        title={locked ? "Locked. The weight comes from the weighbridge; typing needs the administrator's password." : undefined}
         value={q}
         onChange={(e) => setQ(e.target.value)}
       />
