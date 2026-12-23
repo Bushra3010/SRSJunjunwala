@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import type { Option, Variety } from "@/lib/types";
 import { NEW_PARTY } from "@/lib/new-party";
+import type { SoPrefill } from "@/lib/so-paste";
 
 // Quantity is typed in quintals; the server still receives kilograms.
 // A purchase line may be booked as vehicles ("3 trali @2200"): type x count x estimated q each.
@@ -51,6 +52,7 @@ export function OrderForm({
   vehicleKg = {},
   action,
   initial,
+  prefill,
 }: {
   kind: "purchase" | "sales";
   parties: Option[];
@@ -60,14 +62,18 @@ export function OrderForm({
   vehicleKg?: Record<string, number>;
   action: (fd: FormData) => Promise<void>;
   initial?: OrderInitial;
+  /** Values read from a pasted message for a NEW order; the person checks them before saving. */
+  prefill?: SoPrefill;
 }) {
   const [lines, setLines] = useState<Line[]>(
     initial?.lines.length
       ? initial.lines.map((l) => ({ ...blank(), id: l.id, variety_id: l.variety_id, ordered_q: String(Number(l.ordered_kg) / 100), rate_per_qtl: l.rate_per_qtl == null ? "" : String(l.rate_per_qtl) }))
-      : [blank()],
+      : prefill?.lines?.length
+        ? prefill.lines.map((l) => ({ ...blank(), variety_id: l.variety_id, ordered_q: l.ordered_kg ? String(Number(l.ordered_kg) / 100) : "", rate_per_qtl: l.rate_per_qtl == null ? "" : String(l.rate_per_qtl) }))
+        : [blank()],
   );
-  const [partyId, setPartyId] = useState(initial?.party_id ?? "");
-  const t = initial ?? ({} as Partial<OrderInitial>);
+  const [partyId, setPartyId] = useState(initial?.party_id ?? prefill?.party_id ?? (prefill?.new_party_name ? NEW_PARTY : ""));
+  const t = (initial ?? prefill ?? {}) as Partial<OrderInitial>;
   const update = (i: number, patch: Partial<Line>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
   const totalQ = lines.reduce((s, l) => s + lineQ(l), 0);
   const value = lines.reduce((s, l) => s + lineQ(l) * (Number(l.rate_per_qtl) || 0), 0);
@@ -109,7 +115,7 @@ export function OrderForm({
             <div className="mt-2 grid gap-3 rounded-lg border border-dashed border-[#c08a24] bg-[#fffaf0] p-3 sm:grid-cols-3">
               <label className="label">
                 {kind === "purchase" ? "Party name" : "Customer name"} *
-                <input name="new_party_name" className="input mt-1" required maxLength={120} autoFocus placeholder={kind === "purchase" ? "e.g. Abhishek Trading Co" : "e.g. Om Shanti Traders"} />
+                <input name="new_party_name" className="input mt-1" required maxLength={120} autoFocus={!prefill} defaultValue={prefill?.new_party_name ?? ""} placeholder={kind === "purchase" ? "e.g. Abhishek Trading Co" : "e.g. Om Shanti Traders"} />
               </label>
               <label className="label">
                 Phone
