@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Plus, Search, X } from "lucide-react";
+import { Printer, Search, X } from "lucide-react";
 import { requireModule, hasRole } from "@/lib/auth";
 import { TICKET_CAPTURERS, TICKET_RESOLVERS } from "@/lib/roles";
 import { AdminDelete } from "@/components/admin-delete";
@@ -42,8 +42,8 @@ export default async function WeighbridgePage({ searchParams }: { searchParams: 
   const { count: waitingSauda } = await supabase
     .from("weighbridge_tickets")
     .select("id", { count: "exact", head: true })
-    .eq("direction", "inbound")
     .is("po_line_id", null)
+    .is("so_line_id", null)
     .in("status", ["awaiting_qc", "qc_in_progress", "submitted"])
     .gte("weighed_at", new Date(Date.now() - 30 * 86400_000).toISOString());
 
@@ -64,13 +64,6 @@ export default async function WeighbridgePage({ searchParams }: { searchParams: 
       <PageHeader
         title="Weighbridge"
         description="Capture, verify and manage weighbridge tickets for inward and outward movements."
-        actions={
-          hasRole(profile, TICKET_CAPTURERS) && (
-            <Link href="/weighbridge/capture" className="btn-primary">
-              <Plus className="size-4" /> Capture ticket
-            </Link>
-          )
-        }
       />
       <Flash error={sp.error} notice={sp.notice} />
       <Tabs
@@ -80,7 +73,7 @@ export default async function WeighbridgePage({ searchParams }: { searchParams: 
           { key: "summary", label: "Day summary", href: "/weighbridge?tab=summary" },
           ...(hasRole(profile, TICKET_CAPTURERS)
             ? [
-                { key: "capture", label: "Capture ticket", href: "/weighbridge/capture" },
+                { key: "capture", label: "New weighing", href: "/weighbridge/capture" },
                 {
                   key: "assign",
                   label: (
@@ -334,6 +327,7 @@ async function Register({ sp, tab, openCycleId, qs }: { sp: SP; tab: string; ope
                 <th className="num">Net (q)</th>
                 <th>Weighed</th>
                 <th>Status</th>
+                <th>Slip</th>
               </tr>
             </thead>
             <tbody>
@@ -354,6 +348,11 @@ async function Register({ sp, tab, openCycleId, qs }: { sp: SP; tab: string; ope
                   <td className="whitespace-nowrap text-xs text-slate-500">{dateTime(t.weighed_at)}</td>
                   <td>
                     <StatusBadge status={t.status} />
+                  </td>
+                  <td>
+                    <Link href={`/weighbridge/slip/${t.id}?print=1`} prefetch={false} className="btn-secondary py-1 text-xs" aria-label={`Print slip of RST ${t.rst}`}>
+                      <Printer className="size-3.5" /> Print
+                    </Link>
                   </td>
                 </tr>
               ))}
@@ -467,8 +466,8 @@ async function TicketDetail({ id, closeHref }: { id: string; closeHref: string }
           </div>
         </div>
 
-        <Link href={`/weighbridge/slip/${t.id}`} className="btn-secondary">
-          Print weighment slip
+        <Link href={`/weighbridge/slip/${t.id}?print=1`} prefetch={false} className="btn-secondary">
+          <Printer className="size-4" /> Print weighment slip
         </Link>
 
         {needsSecondWeight && canCapture && (

@@ -118,6 +118,8 @@ async function main() {
   await db.query("update public.calc_settings set value = 0 where key = 'qc_needs_sauda'");
   // Older flows below post purchase QC by hand; "no purchase approval" (16 Dec) has its own section at the end.
   await db.query("update public.calc_settings set value = 1 where key = 'purchase_qc_approval'");
+  // The accountant's sauda approval and "varieties kept apart" (25 Dec) have their own sections at the end.
+  await db.query("update public.calc_settings set value = 0 where key in ('sauda_needs_approval', 'keep_varieties_apart')");
 
   console.log("\nT-01 RST reuse across cycles");
   const t1 = await as(users.weighbridge_operator, (tx) =>
@@ -2067,6 +2069,159 @@ async function main() {
     check("stock cannot be changed directly, only by entries", Number((await one(db, "select qty from public.store_items where id = $1", [sv.id])).qty) === 13, direct);
     const sum = await one(db, "select sum(case direction when 'out' then -qty else qty end) as s from public.store_entries where item_id = $1", [sv.id]);
     check("the log adds up to the stock", Number(sum.s) === 13, sum.s);
+  }
+
+  console.log("\nClient 25 Dec: the accountant approves a sauda assigned after weighing");
+  {
+    await db.query("update public.calc_settings set value = 1 where key in ('sauda_needs_approval', 'qc_needs_sauda')");
+    const v = (await one(db, "select id from public.varieties where code = 'HYB'")).id;
+    const ann = (await one(db, "select id from public.parties where name = 'Annapurna Trading Co'")).id;
+    const cust = (await one(db, "select id from public.parties where name = 'Sunrise Exports'")).id;
+    const newPo = () => as(users.commercial, async (tx) => {
+      const p = await one(tx, "insert into public.purchase_orders (plant_id, supplier_id) values ($1, $2) returning id", [PLANT, ann]);
+      return (await one(tx, "insert into public.po_lines (po_id, line_no, variety_id, ordered_kg, rate_per_qtl) values ($1, 1, $2, 90000, 2225) returning id", [p.id, v])).id;
+    });
+    const [pol, pol2] = [await newPo(), await newPo()];
+    const sol = await as(users.commercial, async (tx) => {
+      const s = await one(tx, "insert into public.sales_orders (plant_id, customer_id) values ($1, $2) returning id", [PLANT, cust]);
+      return (await one(tx, "insert into public.so_lines (so_id, line_no, variety_id, ordered_kg, rate_per_qtl) values ($1, 1, $2, 30000, 3100) returning id", [s.id, v])).id;
+    });
+    const weigh = (rst, veh, dir = "inbound") => as(users.weighbridge_operator, (tx) =>
+      one(tx, `insert into public.weighbridge_tickets (plant_id, rst, vehicle_no, direction, ${dir === "inbound" ? "gross_kg" : "tare_kg"}, weighed_at)
+               values ($1, $2, $3, $4, 15000, now()) returning id, status::text`, [PLANT, rst, veh, dir]));
+    const tick = (id) => one(db, "select po_line_id, so_line_id, direction::text, sauda_approved_at, sauda_approved_by, sauda_return_note, tare_kg from public.weighbridge_tickets where id = $1", [id]);
+    const op = (sql, args) => as(users.weighbridge_operator, (tx) => tx.query(sql, args));
+    const acc = (sql, args) => as(users.accountant, (tx) => tx.query(sql, args));
+
+    const a = await weigh(99901, "UP41AP0001");
+    check("a truck is weighed without any PO or SO", a.status === "awaiting_qc", a.status);
+    await op("select public.set_ticket_saudas($1, null, null, $2::uuid[])", [a.id, [pol]]);
+    await expectError("assigned but not approved: QC cannot start", users.qc_unloading, (tx) => tx.query("select public.start_qc_inbound($1)", [a.id]), /waiting for the accountant/);
+    check("…and the QC man does not see it", (await as(users.qc_unloading, (tx) => all(tx, "select * from public.purchase_qc_search('99901')"))).length === 0);
+    const list = await as(users.accountant, (tx) => all(tx, "select * from public.sauda_approvals()"));
+    const row = list.find((r) => r.ticket_id === a.id);
+    check("the accountant sees it with PO, party and rate", /^PO-/.test(row?.order_no ?? "") && row.party === "Annapurna Trading Co" && Number(row.rate_per_qtl) === 2225, JSON.stringify(row));
+    await expectError("the weighbridge operator cannot approve", users.weighbridge_operator, (tx) => tx.query("select public.approve_ticket_sauda($1, $2)", [a.id, pol]), /PERMISSION|not allowed/i);
+    await op("select public.set_ticket_saudas($1, null, null, $2::uuid[])", [a.id, [pol2]]);
+    await expectError("a sauda changed meanwhile is not approved unseen", users.accountant, (tx) => tx.query("select public.approve_ticket_sauda($1, $2)", [a.id, pol]), /changed meanwhile/);
+    await expectError("sending back needs a reason", users.accountant, (tx) => tx.query("select public.return_ticket_sauda($1, ' ')", [a.id]), /why/);
+    await acc("select public.return_ticket_sauda($1, 'Wrong PO')", [a.id]);
+    let t = await tick(a.id);
+    check("sent back: the PO is off and the reason is on the truck", t.po_line_id === null && t.sauda_return_note === "Wrong PO", JSON.stringify(t));
+    await op("select public.set_ticket_saudas($1, null, null, $2::uuid[])", [a.id, [pol]]);
+    await op("select public.complete_weighing($1, null, 5000)", [a.id]);
+    check("the second weight does not wait for the approval", true);
+    await acc("select public.approve_ticket_sauda($1, $2)", [a.id, pol]);
+    t = await tick(a.id);
+    check("approved: who and when are kept, the note is cleared", t.sauda_approved_at !== null && t.sauda_approved_by === users.accountant && t.sauda_return_note === null);
+    await expectError("after approval the operator cannot change the PO", users.weighbridge_operator,
+      (tx) => tx.query("select public.set_ticket_saudas($1, null, null, $2::uuid[])", [a.id, [pol2]]), /already approved/);
+    check("QC sees it and starts", (await as(users.qc_unloading, (tx) => all(tx, "select * from public.purchase_qc_search('99901')"))).length === 1
+      && !!(await as(users.qc_unloading, (tx) => one(tx, "select public.start_qc_inbound($1) as id", [a.id]))).id);
+    await expectError("once QC has started it cannot be sent back", users.accountant, (tx) => tx.query("select public.return_ticket_sauda($1, 'x')", [a.id]), /already started/);
+
+    const b = await weigh(99902, "UP41AP0002");
+    await op("select public.set_sauda_at_weighing($1, 'po', $2)", [b.id, pol]);
+    check("PO picked on the weighing screen: no approval, QC starts at once", !!(await as(users.qc_unloading, (tx) => one(tx, "select public.start_qc_inbound($1) as id", [b.id]))).id);
+    await expectError("that short cut works only once, at weighing", users.weighbridge_operator, (tx) => tx.query("select public.set_sauda_at_weighing($1, 'po', $2)", [b.id, pol2]), /Use Assign sauda/);
+    const c = await weigh(99903, "UP41AP0003", "outbound");
+    await op("select public.set_sauda_at_weighing($1, 'so', $2)", [c.id, sol]);
+    t = await tick(c.id);
+    check("SO picked on the weighing screen: customer order set, empty weight kept", t.so_line_id === sol && t.direction === "outbound" && Number(t.tare_kg) === 15000);
+    check("…and Sales QC starts", !!(await as(users.qc_loading, (tx) => one(tx, "select public.start_qc_outbound($1) as id", [c.id]))).id);
+    const d = await weigh(99904, "UP41AP0004", "outbound");
+    await expectError("a sales lorry without an SO waits too", users.qc_loading, (tx) => tx.query("select public.start_qc_outbound($1)", [d.id]), /no sales order yet/);
+    await op("select public.set_ticket_sale($1, $2)", [d.id, sol]);
+    await expectError("…and after assignment waits for the approval", users.qc_loading, (tx) => tx.query("select public.start_qc_outbound($1)", [d.id]), /waiting for the accountant/);
+    await acc("select public.approve_ticket_sauda($1, $2)", [d.id, sol]);
+    check("…approved: Sales QC starts", !!(await as(users.qc_loading, (tx) => one(tx, "select public.start_qc_outbound($1) as id", [d.id]))).id);
+    check("approved trucks are listed for the accountant", (await as(users.accountant, (tx) => all(tx, "select * from public.sauda_approvals(true)"))).length >= 2);
+  }
+
+  console.log("\nClient 25 Dec: tanks per variety, packing from the tank, recovery per variety");
+  {
+    await db.query("update public.calc_settings set value = 1 where key = 'keep_varieties_apart'");
+    const pm = (sql, args) => as(users.production_manager, (tx) => one(tx, sql, args));
+    const mo = (sql, args) => as(users.milling_operator, (tx) => one(tx, sql, args));
+    const g = (await all(db, "select id, code from public.rice_grades")).reduce((x, r) => ({ ...x, [r.code]: r.id }), {});
+    const v680 = (await one(db, "insert into public.varieties (code, name) values ('L680', 'Paddy 680') returning id")).id;
+    const v640 = (await one(db, "insert into public.varieties (code, name) values ('L640', 'Paddy 640') returning id")).id;
+    await pm("select public.set_variety_recovery($1, '680', 62)", [v680]);
+    await pm("select public.set_variety_recovery($1, '640', 58)", [v640]);
+    const set = await all(db, "select rice_length, est_yield_pct from public.varieties where id = any($1::uuid[]) order by rice_length", [[v680, v640]]);
+    check("each length has its own rice %", Number(set[0].est_yield_pct) === 58 && Number(set[1].est_yield_pct) === 62, JSON.stringify(set));
+    await expectError("a milling operator cannot change the %", users.milling_operator, (tx) => tx.query("select public.set_variety_recovery($1, '680', 70)", [v680]), /PERMISSION|not allowed/i);
+
+    // Batches put in directly: only the variety rules are under test here.
+    const mk = async (stage, equipment, variety, extra = {}) => {
+      const r = { status: "completed", input_kg: 10000, output_kg: null, grade_id: null, target_dryer_id: null, ...extra };
+      await db.exec("select set_config('app.via_rpc', 'on', false)");
+      try {
+        return (await one(db, `insert into public.production_batches (batch_no, stage, plant_id, status, equipment_id, variety_id, input_kg, output_kg, grade_id, target_dryer_id, started_at, ended_at)
+          values (public.next_batch_no($1::public.production_stage), $1::public.production_stage, $2, $3::public.batch_status, $4, $5, $6, $7, $8, $9, now(), now()) returning id`,
+          [stage, PLANT, r.status, equipment, variety, r.input_kg, r.output_kg, r.grade_id, r.target_dryer_id])).id;
+      } finally { await db.exec("select set_config('app.via_rpc', 'off', false)"); }
+    };
+    const fails = async (name, p, re) => { let m = ""; try { await p(); } catch (e) { m = e.message; } check(name, re.test(m), `(got: ${m || "success"})`); };
+    await pm("select public.assign_tank_variety($1, $2)", [eq["TANK-1"], v680]);
+    await pm("select public.assign_tank_variety($1, $2)", [eq["TANK-2"], v640]);
+    await fails("a tank assigned to 680 refuses 640", () => mk("soaking", eq["TANK-1"], v640), /TANK_VARIETY/);
+    check("…and takes 680, while 640 soaks in its own tank", !!(await mk("soaking", eq["TANK-1"], v680)) && !!(await mk("soaking", eq["TANK-2"], v640)));
+    await pm("select public.assign_tank_variety($1, null)", [eq["TANK-1"]]);
+    await pm("select public.assign_tank_variety($1, null)", [eq["TANK-2"]]);
+
+    const toDryer = async (id, d) => {
+      await db.exec("select set_config('app.via_rpc', 'on', false)");
+      try { await db.query("update public.production_batches set target_dryer_id = $2 where id = $1", [id, d]); } finally { await db.exec("select set_config('app.via_rpc', 'off', false)"); }
+    };
+    const s1 = await mk("steaming", null, v680, { output_kg: 10000 });
+    const s2 = await mk("steaming", null, v640, { output_kg: 10000 });
+    const s3 = await mk("steaming", null, v680, { output_kg: 10000 });
+    const used = new Set((await all(db, "select target_dryer_id from public.production_batches where stage = 'steaming' and status = 'completed' and target_dryer_id is not null and public.batch_available_kg(id) >= 1")).map((r) => r.target_dryer_id));
+    const [free] = ["DRYER-1", "DRYER-2", "DRYER-3"].map((k) => eq[k]).filter((x) => !used.has(x));
+    await toDryer(s1, free);
+    await fails("a dryer filling with 680 refuses 640", () => toDryer(s2, free), /DRYER_VARIETY/);
+    await toDryer(s3, free);
+    check("…and takes more 680", true);
+
+    // Two varieties milled at the same time.
+    const m680 = await mk("milling", eq["MILL-1"], v680, { input_kg: 10000, output_kg: 7000 });
+    const m640 = await mk("milling", eq["MILL-1"], v640, { input_kg: 8000, output_kg: 5000 });
+    const rec = (m, gr, kg) => mo("select public.record_production_output($1, $2, $3) as id", [m, gr, kg]).then((r) => r.id);
+    const o680 = await rec(m680, g.WAND1, 6100);
+    const b680 = await rec(m680, g.BROKEN, 500);
+    const o640 = await rec(m640, g.WAND1, 4480);
+    const tank = (name, v, cap = null, gr = null) => pm("select public.save_rice_tank(null, $1, $2, $3, $4) as id", [name, cap, v, gr]).then((r) => r.id);
+    const T680 = await tank("Rice Tank 1", v680, 6000);
+    const T640 = await tank("Rice Tank 2", v640);
+    await expectError("640 rice cannot go into the 680 tank", users.milling_operator, (tx) => tx.query("select public.fill_rice_tank($1, $2)", [T680, o640]), /TANK_VARIETY/);
+    await expectError("broken cannot go into a rice tank", users.milling_operator, (tx) => tx.query("select public.fill_rice_tank($1, $2)", [T680, b680]), /TANK_GRADE/);
+    await expectError("a tank is not filled over its capacity", users.milling_operator, (tx) => tx.query("select public.fill_rice_tank($1, $2)", [T680, o680]), /TANK_FULL/);
+    const fill = (await mo("select public.fill_rice_tank($1, $2, 6000) as id", [T680, o680])).id;
+    await mo("select public.fill_rice_tank($1, $2) as id", [T640, o640]);
+    const left = await as(users.management, (tx) => all(tx, "select * from public.outputs_for_tanks() where variety_id = any($1::uuid[])", [[v680, v640]]));
+    check("outputs still to be put in a tank: 100 kg of 680 and the broken", left.length === 2 && left.reduce((x, r) => x + Number(r.left_kg), 0) === 600, JSON.stringify(left));
+    const req = randomUUID();
+    const p1 = await mo("select public.pack_from_tank($1, 50, 100, null, null, $2) as no", [T680, req]);
+    const p1b = await mo("select public.pack_from_tank($1, 50, 100, null, null, $2) as no", [T680, req]);
+    check("packing takes bags x weight out of the tank; a double press counts once", p1.no === p1b.no && Number((await one(db, "select public.rice_tank_balance_kg($1) as b", [T680])).b) === 1000);
+    await expectError("no more can be packed than the tank holds", users.milling_operator, (tx) => tx.query("select public.pack_from_tank($1, 50, 21)", [T680]), /TANK_SHORT/);
+    await expectError("a tank with rice in it cannot change variety", users.production_manager, (tx) => tx.query("select public.save_rice_tank($1, 'Rice Tank 1', 6000, $2, null)", [T680, v640]), /TANK_NOT_EMPTY/);
+    await expectError("a fill already packed cannot be taken out", users.production_manager, (tx) => tx.query("select public.cancel_tank_fill($1, 'x')", [fill]), /already packed/);
+    await expectError("an output in a tank cannot be cancelled", users.production_manager, (tx) => tx.query("select public.cancel_production_batch($1, 'x')", [o680]), /rice tank/);
+    await mo("select public.pack_from_tank($1, 26, 100) as no", [T640]);
+    const today = (await one(db, "select (now() at time zone 'Asia/Kolkata')::date::text as d")).d;
+    const recov = async () => (await as(users.management, (tx) => all(tx, "select * from public.variety_recovery($1::date, $1::date)", [today]))).reduce((x, r) => ({ ...x, [r.variety]: r }), {});
+    let r = await recov();
+    const R = r["Paddy 680"], Q = r["Paddy 640"];
+    check("recovery is separate per variety: 680 made 61% (standard 62), 640 made 56% (standard 58)",
+      Number(R.rice_kg) / Number(R.paddy_kg) === 0.61 && Number(R.standard_pct) === 62 && Number(Q.rice_kg) / Number(Q.paddy_kg) === 0.56 && Number(Q.standard_pct) === 58, JSON.stringify([R, Q]));
+    check("…with by-products apart, and what is packed and still in the tanks", Number(R.by_product_kg) === 500 && Number(R.packed_kg) === 5000 && Number(R.in_tanks_kg) === 1000 && Number(Q.packed_kg) === 2600, JSON.stringify([R, Q]));
+    const pid = (await one(db, "select id from public.rice_packings where packing_no = $1", [p1.no])).id;
+    await expectError("only the production manager or admin cancels a packing", users.milling_operator, (tx) => tx.query("select public.cancel_packing($1, 'x')", [pid]), /PERMISSION|not allowed/i);
+    await pm("select public.cancel_packing($1, 'Counted wrong')", [pid]);
+    r = await recov();
+    check("a cancelled packing goes back into the tank", Number(r["Paddy 680"].packed_kg) === 0 && Number(r["Paddy 680"].in_tanks_kg) === 6000);
   }
 
   console.log("\nGo-live clean-up script (supabase/cleanup_2026-12-20_clear_truck_data.sql)");

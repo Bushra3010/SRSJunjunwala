@@ -1,38 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Scale, Settings2 } from "lucide-react";
-import { BAUD_RATES, DEFAULT_SCALE_SETTINGS, createScaleParser, printable, type ScaleSettings } from "@/lib/scale-parser";
-
-/** The part of the Web Serial API used here (Chrome and Edge on a computer). */
-type SerialPortLike = {
-  readable: ReadableStream<Uint8Array> | null;
-  open(o: { baudRate: number; dataBits: number; parity: string; stopBits: number; flowControl: string }): Promise<void>;
-  close(): Promise<void>;
-};
-type SerialLike = {
-  requestPort(): Promise<SerialPortLike>;
-  getPorts(): Promise<SerialPortLike[]>;
-  addEventListener(type: "disconnect", fn: () => void): void;
-  removeEventListener(type: "disconnect", fn: () => void): void;
-};
-const serialApi = (): SerialLike | null =>
-  typeof navigator !== "undefined" && "serial" in navigator ? (navigator as unknown as { serial: SerialLike }).serial : null;
-
-const SETTINGS_KEY = "wb-scale-settings";
-const AUTO_KEY = "wb-scale-auto";
-/** The reading must hold still this long before it can be used. */
-const STABLE_MS = 1000;
-/** No frame for this long means the machine has gone quiet. */
-const QUIET_MS = 3000;
-
-function loadSettings(): ScaleSettings {
-  try {
-    return { ...DEFAULT_SCALE_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}") };
-  } catch {
-    return DEFAULT_SCALE_SETTINGS;
-  }
-}
+import { BAUD_RATES, printable, type ScaleSettings } from "@/lib/scale-parser";
+import { BigWeight } from "@/components/big-weight";
+import { changeScaleSettings as change, connectScale, disconnectScale, useScale } from "@/lib/scale-connection";
 
 /**
  * Reads the weight straight from the weighbridge indicator plugged into this
@@ -41,163 +13,13 @@ function loadSettings(): ScaleSettings {
  * hold the port, so that software must be closed while this is connected.
  */
 export function ScaleReader({ targets }: { targets: { id: string; label: string; key?: "F1" | "F2" }[] }) {
-  const [supported, setSupported] = useState<boolean | null>(null);
-  const [status, setStatus] = useState<"off" | "connecting" | "on">("off");
-  const [error, setError] = useState("");
-  const [kg, setKg] = useState<number | null>(null);
-  const [stable, setStable] = useState(false);
-  const [quiet, setQuiet] = useState(false);
-  const [raw, setRaw] = useState("");
-  const [settings, setSettings] = useState<ScaleSettings>(DEFAULT_SCALE_SETTINGS);
+  const { supported, status, error, kg, stable, quiet, raw, live } = useScale();
   const [showSettings, setShowSettings] = useState(false);
-
-  const settingsRef = useRef(settings);
-  const session = useRef<{ stop: () => Promise<void> } | null>(null);
-
-  const disconnect = useCallback(async () => {
-    const s = session.current;
-    session.current = null;
-    if (s) await s.stop();
-  }, []);
-
-  const connect = useCallback(
-    async (port: SerialPortLike) => {
-      await disconnect();
-      const cfg = settingsRef.current;
-      setError("");
-      setStatus("connecting");
-      try {
-        await port.open({ baudRate: cfg.baudRate, dataBits: cfg.dataBits, parity: cfg.parity, stopBits: cfg.stopBits, flowControl: cfg.flowControl });
-      } catch (e) {
-        setStatus("off");
-        setError(
-          `Could not open the port. Close the old weighbridge software (only one program can use the port), then try again. (${e instanceof Error ? e.message : e})`,
-        );
-        return;
-      }
-
-      const parser = createScaleParser(cfg.format);
-      let stopping = false;
-      let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
-      let last: number | null = null;
-      let sameSince = 0;
-      let lastFrameAt = Date.now();
-      let tail = "";
-
-      const watchdog = setInterval(() => setQuiet(Date.now() - lastFrameAt > QUIET_MS), 1000);
-
-      const loop = (async () => {
-        while (port.readable && !stopping) {
-          reader = port.readable.getReader();
-          try {
-            for (;;) {
-              const { value, done } = await reader.read();
-              if (done) break;
-              if (!value) continue;
-              // Weights are plain ASCII; dropping the top bit also reads a 7-bit machine on an 8-bit port.
-              let text = "";
-              for (const b of value) text += String.fromCharCode(b & 0x7f);
-              tail = (tail + text).slice(-160);
-              setRaw(tail);
-              const now = Date.now();
-              for (const w of parser.push(text)) {
-                if (w !== last) {
-                  last = w;
-                  sameSince = now;
-                }
-                lastFrameAt = now;
-                setKg(w);
-                setStable(now - sameSince >= STABLE_MS);
-                setQuiet(false);
-              }
-            }
-          } catch {
-            // A framing or parity error ends this reader only; the port stays open and the loop takes a new one.
-          } finally {
-            reader.releaseLock();
-            reader = null;
-          }
-        }
-        clearInterval(watchdog);
-        await port.close().catch(() => {});
-        if (!stopping) {
-          // The cable was pulled or the port died.
-          session.current = null;
-          setStatus("off");
-          setKg(null);
-          setError("The weighbridge was disconnected. Check the cable and connect again.");
-        }
-      })();
-
-      session.current = {
-        stop: async () => {
-          stopping = true;
-          await reader?.cancel().catch(() => {});
-          await loop;
-          setStatus("off");
-          setKg(null);
-          setStable(false);
-        },
-      };
-      localStorage.setItem(AUTO_KEY, "1");
-      setStatus("on");
-    },
-    [disconnect],
-  );
-
-  // On load: read saved settings, and reconnect to the port this computer already allowed.
-  useEffect(() => {
-    const serial = serialApi();
-    setSupported(!!serial);
-    if (!serial) return;
-    const saved = loadSettings();
-    settingsRef.current = saved;
-    setSettings(saved);
-    const t = setTimeout(async () => {
-      if (localStorage.getItem(AUTO_KEY) !== "1") return;
-      const ports = await serial.getPorts().catch(() => []);
-      if (ports.length === 1) connect(ports[0]);
-    }, 300);
-    return () => {
-      clearTimeout(t);
-      disconnect();
-    };
-  }, [connect, disconnect]);
-
-  const choosePort = async () => {
-    const serial = serialApi();
-    if (!serial) return;
-    let port: SerialPortLike;
-    try {
-      port = await serial.requestPort();
-    } catch {
-      return; // the operator closed the port picker
-    }
-    await connect(port);
-  };
-
-  const turnOff = async () => {
-    localStorage.removeItem(AUTO_KEY);
-    await disconnect();
-  };
-
-  const change = async (patch: Partial<ScaleSettings>) => {
-    const next = { ...settingsRef.current, ...patch };
-    settingsRef.current = next;
-    setSettings(next);
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
-    // Apply at once when a port is already open.
-    if (session.current) {
-      const ports = (await serialApi()?.getPorts().catch(() => [])) ?? [];
-      if (ports.length === 1) await connect(ports[0]);
-    }
-  };
 
   const use = (id: string) => kg !== null && window.dispatchEvent(new CustomEvent("wb-use-weight", { detail: { id, kg } }));
 
   const on = status === "on";
-  const live = on && kg !== null && !quiet;
-  const canUse = live && stable && kg > 0;
+  const canUse = live && stable && kg !== null && kg > 0;
 
   // F1 / F2 take the weight on the display, as on the old weighbridge screen.
   const keyed = useRef({ targets, kg, canUse });
@@ -244,10 +66,7 @@ export function ScaleReader({ targets }: { targets: { id: string; label: string;
         <Scale className={`size-5 ${live ? "text-[#14632f]" : "text-muted"}`} />
         <div className="min-w-0">
           <p className="text-[12px] font-semibold text-muted">Weighbridge · direct · {hint}</p>
-          <p className="text-[22px] font-extrabold tabular-nums text-ink">
-            {kg === null ? "—" : `${(kg / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} q`}
-            {kg !== null && <span className="ml-2 text-[13px] font-semibold text-muted">{kg.toLocaleString("en-IN")} kg</span>}
-          </p>
+          <BigWeight kg={kg} />
         </div>
         <div className="ml-auto flex flex-wrap gap-2">
           {on &&
@@ -258,11 +77,11 @@ export function ScaleReader({ targets }: { targets: { id: string; label: string;
               </button>
             ))}
           {on ? (
-            <button type="button" className="btn-secondary" onClick={turnOff}>
+            <button type="button" className="btn-secondary" onClick={disconnectScale}>
               Disconnect
             </button>
           ) : (
-            <button type="button" className="btn-primary" disabled={status === "connecting"} onClick={choosePort}>
+            <button type="button" className="btn-primary" disabled={status === "connecting"} onClick={connectScale}>
               {status === "connecting" ? "Connecting…" : "Connect weighbridge"}
             </button>
           )}
@@ -272,7 +91,15 @@ export function ScaleReader({ targets }: { targets: { id: string; label: string;
         </div>
       </div>
       {error && <p className="text-xs font-medium text-red-700">{error}</p>}
-      {showSettings && (
+      {showSettings && <ScaleSettingsPanel />}
+    </div>
+  );
+}
+
+/** Port settings and what the machine is sending. */
+export function ScaleSettingsPanel() {
+  const { settings, raw } = useScale();
+  return (
         <div className="space-y-3 rounded-lg border border-line p-3">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
             <Pick label="Baud rate" value={settings.baudRate} options={BAUD_RATES} onChange={(v) => change({ baudRate: Number(v) })} />
@@ -295,8 +122,6 @@ export function ScaleReader({ targets }: { targets: { id: string; label: string;
             </p>
           </div>
         </div>
-      )}
-    </div>
   );
 }
 

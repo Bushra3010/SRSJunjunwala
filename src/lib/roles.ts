@@ -122,6 +122,8 @@ export const LABOUR_APPROVERS: Role[] = ["admin", "management"];
 export const LABOUR_PAYERS: Role[] = ["admin", "management", "accountant"];
 export const ORDER_EDITORS: Role[] = ["admin", "management", "commercial"];
 export const TICKET_CAPTURERS: Role[] = ["admin", "management", "weighbridge_operator"];
+/** Who approves a PO / SO assigned after weighing. Mirrors approve_ticket_sauda() in the database. */
+export const SAUDA_APPROVERS: Role[] = ["admin", "management", "accountant"];
 export const TICKET_RESOLVERS: Role[] = ["admin", "management", "qc_head"];
 
 /** Who may operate each production stage. Mirrors require_stage_role() in the database. */

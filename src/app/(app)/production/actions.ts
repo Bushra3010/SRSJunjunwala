@@ -374,6 +374,26 @@ export async function saveStandards(fd: FormData) {
   done(path, `Standards saved (total ${total.toLocaleString("en-IN", { maximumFractionDigits: 2 })}% of paddy)`);
 }
 
+/** Rice length and rice % of a variety. */
+export async function saveVarietyRecovery(fd: FormData) {
+  const id = str(fd, "variety_id");
+  const path = `/production/standards?variety=${id}`;
+  const pct = Number(str(fd, "rice_pct"));
+  if (!(pct > 0 && pct <= 100)) back(path, { error: "Rice % must be between 0 and 100" });
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("set_variety_recovery", { p_variety: id, p_length: str(fd, "rice_length"), p_rice_pct: pct });
+  if (error) back(path, { error });
+  done(path, "Length and rice % saved");
+}
+
+export async function assignTankVariety(fd: FormData) {
+  const path = backPath(fd, "/production/standards");
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("assign_tank_variety", { p_tank: str(fd, "tank_id"), p_variety: optStr(fd, "variety_id") });
+  if (error) back(path, { error });
+  done(path, `${str(fd, "tank_name")} saved`);
+}
+
 /** Add a new output (rice grade or by-product such as polish or husk). */
 export async function addOutputType(fd: FormData) {
   const path = backPath(fd, "/production/standards");

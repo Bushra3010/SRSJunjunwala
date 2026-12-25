@@ -192,7 +192,7 @@ export async function StageScreen({ stage, sp }: { stage: Stage; sp: StageSP }) 
               available={s?.available}
               sub={
                 e.capacity_max_kg
-                    ? `${q(e.capacity_min_kg, 0)}–${q(e.capacity_max_kg, 0)} · ${e.expected_hours_min}${e.expected_hours_max !== e.expected_hours_min ? `–${e.expected_hours_max}` : ""} h`
+                    ? `${e.variety_id ? `Only ${m.varietyById.get(e.variety_id)?.name ?? "its variety"} · ` : ""}${q(e.capacity_min_kg, 0)}–${q(e.capacity_max_kg, 0)} · ${e.expected_hours_min}${e.expected_hours_max !== e.expected_hours_min ? `–${e.expected_hours_max}` : ""} h`
                     : undefined
               }
             >

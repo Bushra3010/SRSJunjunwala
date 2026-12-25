@@ -9,7 +9,7 @@ const KEY = "slip-include-qc";
  * Print button for a paddy slip (purchase slip or weighment slip), with a tick box that adds
  * the QC receiving line (party, broker, moisture, bags, claim) under the slip. The choice is remembered on this device.
  */
-export function SlipPrintOptions({ className, label }: { className?: string; label?: string } = {}) {
+export function SlipPrintOptions({ className, label, againLabel }: { className?: string; label?: string; againLabel?: string } = {}) {
   const [on, setOn] = useState(false);
   useEffect(() => {
     setOn(localStorage.getItem(KEY) === "1");
@@ -36,7 +36,7 @@ export function SlipPrintOptions({ className, label }: { className?: string; lab
         />
         Include QC data
       </label>
-      <PrintButton className={className} label={label} />
+      <PrintButton className={className} label={label} againLabel={againLabel} />
     </>
   );
 }

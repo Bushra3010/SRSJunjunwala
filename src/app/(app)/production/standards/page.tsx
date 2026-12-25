@@ -3,7 +3,7 @@ import { ProductionNav } from "@/components/production";
 import { hasRole, requireModule } from "@/lib/auth";
 import { PRODUCTION_APPROVERS } from "@/lib/roles";
 import { dateTime } from "@/lib/format";
-import { addOutputType, saveStandards, toggleOutputType } from "../actions";
+import { addOutputType, assignTankVariety, saveStandards, saveVarietyRecovery, toggleOutputType } from "../actions";
 
 export const metadata = { title: "Recovery standards · Production" };
 
@@ -15,10 +15,12 @@ export default async function StandardsPage({ searchParams }: { searchParams: Pr
   const { profile, supabase } = await requireModule("processing");
   const canEdit = hasRole(profile, PRODUCTION_APPROVERS);
   const [{ data: varieties }, { data: outputs }] = await Promise.all([
-    supabase.from("varieties").select("id, code, name, std_tank_kg").eq("active", true).order("name"),
+    supabase.from("varieties").select("*").eq("active", true).order("name"),
     supabase.from("rice_grades").select("id, code, name, kind, reference_pct, sort_order, active").order("sort_order"),
   ]);
-  const vs = varieties ?? [];
+  const vs = (varieties ?? []) as { id: string; code: string; name: string; est_yield_pct: number | null; rice_length?: string | null }[];
+  const { data: tankRows } = await supabase.from("production_equipment").select("*").eq("kind", "soaking_tank").eq("active", true).order("number");
+  const tanks = (tankRows ?? []) as { id: string; name: string; variety_id?: string | null }[];
   const variety = vs.find((v) => v.id === sp.variety) ?? vs[0];
   const { data: stds } = variety
     ? await supabase.from("variety_output_standards").select("grade_id, std_pct, min_pct, max_pct, updated_at").eq("variety_id", variety.id)
@@ -27,6 +29,7 @@ export default async function StandardsPage({ searchParams }: { searchParams: Pr
   const all = (outputs ?? []) as Output[];
   const active = all.filter((o) => o.active);
   const total = [...byGrade.values()].reduce((a, s) => a + Number(s.std_pct), 0);
+  const riceTotal = active.filter((o) => o.kind === "rice").reduce((a, o) => a + Number(byGrade.get(o.id)?.std_pct ?? 0), 0);
   const lastUpdate = [...byGrade.values()].map((s) => s.updated_at).sort().at(-1);
   const here = `/production/standards${variety ? `?variety=${variety.id}` : ""}`;
 
@@ -45,6 +48,25 @@ export default async function StandardsPage({ searchParams }: { searchParams: Pr
       ) : (
         <>
           <Tabs tabs={vs.map((v) => ({ key: v.id, label: v.name, href: `/production/standards?variety=${v.id}` }))} active={variety!.id} />
+          <Card tone="#c08a24" title={`${variety!.name}: length and rice %`} className="mb-6">
+            <form action={saveVarietyRecovery} className="flex flex-wrap items-end gap-3 p-4" key={variety!.id}>
+              <input type="hidden" name="variety_id" value={variety!.id} />
+              <div>
+                <label className="label" htmlFor="rice_length">Rice length</label>
+                <input id="rice_length" name="rice_length" className="input w-32" placeholder="680" defaultValue={variety!.rice_length ?? ""} disabled={!canEdit} />
+              </div>
+              <div>
+                <label className="label" htmlFor="rice_pct">Rice from paddy (%)</label>
+                <input id="rice_pct" name="rice_pct" type="number" min="0.01" max="100" step="0.01" className="input w-32" defaultValue={variety!.est_yield_pct ?? ""} disabled={!canEdit} required />
+              </div>
+              {canEdit && <button className="btn-primary">Save</button>}
+              <p className="basis-full text-[12px] text-muted">
+                {riceTotal > 0
+                  ? `Rice grades are filled in below, so their total (${riceTotal.toLocaleString("en-IN", { maximumFractionDigits: 2 })}%) is used as the standard for ${variety!.name}.`
+                  : "Used as the standard until the rice grades below are filled in; then their total is used."}
+              </p>
+            </form>
+          </Card>
           <Card
             tone="#1f6b32"
             title={`${variety!.name} — standard recovery`}
@@ -110,6 +132,33 @@ export default async function StandardsPage({ searchParams }: { searchParams: Pr
             </form>
           </Card>
         </>
+      )}
+
+      {vs.length > 0 && tanks.length > 0 && (
+        <Card title="Soaking tanks by variety" className="mb-6">
+          <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3">
+            {tanks.map((t) => (
+              <form key={`${t.id}-${t.variety_id ?? ""}`} action={assignTankVariety} className="flex items-end gap-2">
+                <input type="hidden" name="tank_id" value={t.id} />
+                <input type="hidden" name="tank_name" value={t.name} />
+                <input type="hidden" name="back" value={here} />
+                <label className="label block min-w-0 flex-1">
+                  {t.name}
+                  <select name="variety_id" className="input mt-1" defaultValue={t.variety_id ?? ""} disabled={!canEdit}>
+                    <option value="">Any variety</option>
+                    {vs.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {canEdit && <button className="btn-secondary">Save</button>}
+              </form>
+            ))}
+          </div>
+          <p className="border-t border-line px-5 py-3 text-[12px] text-muted">A tank with a variety takes only that variety. Rice tanks for packing are on Rice tanks &amp; packing.</p>
+        </Card>
       )}
 
       <div className="grid gap-6 xl:grid-cols-2">

@@ -52,9 +52,14 @@ export default async function QcPage({ searchParams }: { searchParams: Promise<S
   // A purchase truck reaches QC only once the weighbridge has assigned its sauda (setting qc_needs_sauda).
   const { data: needsSauda } = await supabase.from("calc_settings").select("value").eq("key", "qc_needs_sauda").maybeSingle();
   const gate = tab === "inbound" && Number(needsSauda?.value ?? 1) === 1;
+  // A sauda assigned after weighing also waits for the accountant (setting sauda_needs_approval, there once the step is in the database).
+  const { data: needsApproval } = await supabase.from("calc_settings").select("value").eq("key", "sauda_needs_approval").maybeSingle();
+  const approval = Number(needsApproval?.value ?? 0) === 1;
   const all = (queueData ?? []) as Ticket[];
-  const queue = gate ? all.filter((t) => t.status !== "awaiting_qc" || t.po_line_id) : all;
-  const withoutSauda = all.length - queue.length;
+  const queue = all.filter((t) => t.status !== "awaiting_qc" || ((!gate || t.po_line_id) && (!approval || t.sauda_approved_at || (tab === "inbound" && !t.po_line_id))));
+  const held = all.filter((t) => !queue.includes(t));
+  const forApproval = held.filter((t) => t.po_line_id || t.so_line_id).length;
+  const withoutSauda = held.length - forApproval;
 
   const groups: { title: string; status: string; hint: string }[] = [
     { title: "Awaiting QC", status: "awaiting_qc", hint: "Trucks at the point, QC not started" },
@@ -121,7 +126,12 @@ export default async function QcPage({ searchParams }: { searchParams: Promise<S
       <div className="space-y-6">
         {withoutSauda > 0 && (
           <Note>
-            {withoutSauda} purchase truck{withoutSauda === 1 ? " is" : "s are"} weighed but waiting for the sauda at the weighbridge (Weighbridge → Assign sauda). They appear here once it is assigned.
+            {withoutSauda} truck{withoutSauda === 1 ? " is" : "s are"} weighed but waiting for the sauda at the weighbridge (Weighbridge → Assign sauda). They appear here once it is assigned{approval ? " and approved" : ""}.
+          </Note>
+        )}
+        {forApproval > 0 && (
+          <Note>
+            {forApproval} truck{forApproval === 1 ? " is" : "s are"} waiting for the accountant to approve the sauda (Accounts → Sauda approval).
           </Note>
         )}
         {groups.map((g, gi) => {

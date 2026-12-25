@@ -64,6 +64,8 @@ export type Equipment = {
   capacity_max_kg: number | null;
   expected_hours_min: number | null;
   expected_hours_max: number | null;
+  /** Soaking tank assigned to this variety; empty = any. */
+  variety_id?: string | null;
 };
 
 export type TimelineEvent = {

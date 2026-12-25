@@ -15,6 +15,7 @@ export const PROD_TABS = [
   { key: "drying", label: "Dryers", href: "/production/drying" },
   { key: "milling", label: "Milling", href: "/production/milling" },
   { key: "outputs", label: "Outputs", href: "/production/outputs" },
+  { key: "packing", label: "Rice tanks & packing", href: "/production/packing" },
   { key: "standards", label: "Recovery standards", href: "/production/standards" },
   { key: "trace", label: "Traceability", href: "/production/trace" },
   { key: "timeline", label: "Timeline", href: "/production/timeline" },
@@ -581,7 +582,10 @@ export function UnloadedSummary({ rows }: { rows: UnloadedRow[] }) {
 
 /** One click: fill this tank with the variety's standard weight from the unloaded total. */
 export function SoakingStartButton({ tank, rows, back }: { tank: Equipment; rows: UnloadedRow[]; back: string }) {
-  const usable = rows.filter((r) => r.std_tank_kg);
+  // A tank assigned to a variety takes only that one.
+  const own = tank.variety_id ? rows.filter((r) => r.variety_id === tank.variety_id) : rows;
+  const usable = own.filter((r) => r.std_tank_kg);
+  if (rows.length && !own.length) return <p className="text-[11px] text-muted">None of this tank&apos;s variety is unloaded.</p>;
   if (!rows.length) return <p className="text-[11px] text-muted">Nothing unloaded to soak.</p>;
   if (!usable.length) return <p className="text-[11px] text-[#b5532f]">Set the standard weight per tank in Admin → Masters.</p>;
   return (

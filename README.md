@@ -82,6 +82,17 @@ Manual sending (opens WhatsApp with the slip text and link) works without setup.
    `NEXT_PUBLIC_SITE_URL` for the link).
 4. Tick "Send automatically after payment" in Purchase slips → Slip parameters.
 
+## Sauda approval, tanks per variety and packing (25 Dec 2026)
+
+Needs `supabase/apply_2026-12-25.sql` (run once in the SQL Editor); until then the new pages say so and the rest works as before.
+
+- **Sauda approval:** a PO / SO picked on New weighing goes straight on. One assigned later (Assign sauda) waits for the accountant in
+  Accounts → Sauda approval before QC. Setting `sauda_needs_approval` (0 = off).
+- **Running weight:** the side menu keeps the scale's port open on every screen (`src/lib/scale-connection.ts`), so the old weighbridge
+  software can use the port only after Disconnect.
+- **Varieties apart:** length and rice % per variety, and a variety per soaking tank, on Production → Recovery standards. Rice tanks, packing and
+  recovery per variety on Production → Rice tanks & packing. Setting `keep_varieties_apart` (0 = varieties may share a dryer).
+
 ## Weighbridge machine push API
 
 The weighbridge software can push weighings straight to the ERP (`/api/weighbridge/v1/tickets`, `.../tickets/{id}`,

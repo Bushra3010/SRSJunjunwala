@@ -3,7 +3,8 @@ import { redirect } from "next/navigation";
 import { Truck } from "lucide-react";
 import { Badge, Card, Empty, Field, Flash, PageHeader } from "@/components/ui";
 import { hasRole, requireModule } from "@/lib/auth";
-import { TICKET_CAPTURERS } from "@/lib/roles";
+import { SAUDA_APPROVERS, TICKET_CAPTURERS } from "@/lib/roles";
+import { SaudaApprovalButtons } from "@/components/sauda-approval-buttons";
 import { dateTime, wt } from "@/lib/format";
 import { assignSauda } from "../actions";
 import { AssignForm, type SaudaLine } from "./assign-form";
@@ -23,6 +24,9 @@ type Row = {
   status: string;
   direction: "inbound" | "outbound";
   so_line_id: string | null;
+  /** Both missing until the approval step is in the database. */
+  sauda_approved_at?: string | null;
+  sauda_return_note?: string | null;
   broker_id: string | null;
   po_line_id: string | null;
   po_line_ids: string[] | null;
@@ -43,10 +47,10 @@ export default async function AssignSaudaPage({ searchParams }: { searchParams: 
   if (!hasRole(profile, TICKET_CAPTURERS)) redirect("/weighbridge");
 
   const since = new Date(Date.now() - 30 * 86400_000).toISOString();
-  const [{ data: trucks }, { data: saudas }, { data: soSaudas }, { data: brokers }, { data: varieties }, { data: parties }, { data: allowance }] = await Promise.all([
+  const [{ data: trucks }, { data: saudas }, { data: soSaudas }, { data: brokers }, { data: varieties }, { data: parties }, { data: allowance }, { data: approval }] = await Promise.all([
     supabase
       .from("weighbridge_tickets")
-      .select("id, pid, rst, vehicle_no, vehicle_type, gross_kg, tare_kg, weighed_at, status, direction, so_line_id, broker_id, po_line_id, po_line_ids, capture_method, parties(name), brokers(name), weighbridge_devices(name)")
+      .select("*, parties(name), brokers(name), weighbridge_devices(name)")
       .in("status", ["awaiting_qc", "qc_in_progress", "submitted"])
       .gte("weighed_at", since)
       .order("weighed_at", { ascending: false })
@@ -57,6 +61,7 @@ export default async function AssignSaudaPage({ searchParams }: { searchParams: 
     supabase.from("varieties").select("id, name").eq("active", true).order("name"),
     supabase.from("parties").select("name").eq("active", true).in("kind", ["supplier", "both"]).order("name"),
     supabase.from("calc_settings").select("value").eq("key", "po_over_allowance_kg").maybeSingle(),
+    supabase.from("calc_settings").select("value").eq("key", "sauda_needs_approval").maybeSingle(),
   ]);
   const rows = (trucks ?? []) as unknown as Row[];
   const lines = (saudas ?? []) as SaudaLine[];
@@ -64,7 +69,13 @@ export default async function AssignSaudaPage({ searchParams }: { searchParams: 
   // Purchase trucks wait for a PO, sales trucks for an SO.
   const hasSauda = (r: Row) => !!(r.po_line_id || r.so_line_id);
   const waiting = rows.filter((r) => !hasSauda(r));
-  const list = sp.all ? rows : waiting;
+  // A sauda assigned here goes to the accountant before QC.
+  const approvalOn = Number(approval?.value ?? 0) === 1;
+  const unapproved = (r: Row) => approvalOn && hasSauda(r) && !r.sauda_approved_at;
+  const awaitingApproval = rows.filter(unapproved);
+  const canApprove = hasRole(profile, SAUDA_APPROVERS);
+  const canChangeApproved = hasRole(profile, ["admin", "management"]);
+  const list = sp.all ? rows : [...waiting, ...awaitingApproval];
   const sel = rows.find((r) => r.id === sp.t) ?? (sp.t ? undefined : waiting[0]);
   // A truck already on a sauda that has since closed keeps it, but its line is no longer listed.
   const current = sel?.po_line_id ? lines.find((l) => l.line_id === sel.po_line_id) : undefined;
@@ -80,7 +91,7 @@ export default async function AssignSaudaPage({ searchParams }: { searchParams: 
     <>
       <PageHeader
         title="Assign sauda"
-        description="Every truck the weighbridge sends in appears here. Pick the RST, say whether it is a purchase (PO) or a sale (SO), pick the sauda and submit. QC follows."
+        description="Every truck the weighbridge sends in appears here. Pick the RST, say whether it is a purchase (PO) or a sale (SO), pick the sauda and submit. The accountant approves it, then QC follows."
         crumbs={[{ label: "Weighbridge", href: "/weighbridge" }]}
       />
       <Flash error={sp.error} notice={sp.notice} />
@@ -117,7 +128,11 @@ export default async function AssignSaudaPage({ searchParams }: { searchParams: 
                         {wt(r.gross_kg ?? r.tare_kg)} · {dateTime(r.weighed_at)}
                       </span>
                     </span>
-                    {r.so_line_id ? (
+                    {unapproved(r) ? (
+                      <Badge tone="slate">For approval</Badge>
+                    ) : r.sauda_return_note && !hasSauda(r) ? (
+                      <Badge tone="red">Sent back</Badge>
+                    ) : r.so_line_id ? (
                       <Badge tone="green">SO set</Badge>
                     ) : r.po_line_id ? (
                       <Badge tone="green">PO set</Badge>
@@ -151,6 +166,22 @@ export default async function AssignSaudaPage({ searchParams }: { searchParams: 
                   QC has already started on this truck. Changing the sauda here updates the QC entry too, until it is posted.
                 </p>
               )}
+              {sel.sauda_return_note && !hasSauda(sel) && (
+                <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-[13px] text-red-800">
+                  <b>Sent back by accounts:</b> {sel.sauda_return_note}
+                </p>
+              )}
+              {unapproved(sel) && (
+                <div className="space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-[13px] text-amber-900">
+                  <p>
+                    <b>Waiting for the accountant&apos;s approval.</b> QC can start after that. The sauda can still be changed below.
+                  </p>
+                  {canApprove && <SaudaApprovalButtons ticketId={sel.id} lineId={(sel.po_line_id ?? sel.so_line_id)!} rst={sel.rst} back="/weighbridge/assign" />}
+                </div>
+              )}
+              {approvalOn && hasSauda(sel) && !!sel.sauda_approved_at && !canChangeApproved ? (
+                <p className="rounded-lg bg-canvas p-3 text-[13px] text-muted">This sauda is approved. To change it, ask the accountant to send it back (Accounts → Sauda approval).</p>
+              ) : (
               <AssignForm
                 key={sel.id}
                 ticketId={sel.id}
@@ -172,6 +203,7 @@ export default async function AssignSaudaPage({ searchParams }: { searchParams: 
                 }}
                 action={assignSauda}
               />
+              )}
             </div>
           </Card>
         ) : (

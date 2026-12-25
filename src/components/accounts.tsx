@@ -3,6 +3,7 @@ import clsx from "clsx";
 
 export const ACCOUNT_TABS = [
   { key: "outstanding", label: "Outstanding", href: "/accounts" },
+  { key: "sauda-approval", label: "Sauda approval", href: "/accounts/sauda-approval" },
   { key: "ledger", label: "Party ledgers", href: "/accounts/ledger" },
   { key: "payments", label: "Payments & receipts", href: "/accounts/payments" },
   { key: "slips", label: "Purchase slips", href: "/purchase-slips" },

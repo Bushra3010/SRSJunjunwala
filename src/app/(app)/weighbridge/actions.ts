@@ -49,7 +49,8 @@ export async function captureTicket(fd: FormData) {
   // (no broker = no brokerage; the party may not be known yet).
   const party = optStr(fd, "party_id");
   const broker = optStr(fd, "broker_id");
-  const poLine = optStr(fd, "po_line_id");
+  // PO line for a purchase, SO line for a sale; empty = not known, the truck waits in Assign sauda.
+  const line = optStr(fd, "sauda_line_id");
 
   const supabase = await createClient();
   // The RST is not the operator's to choose: it runs on from the last ticket of the open cycle.
@@ -79,24 +80,35 @@ export async function captureTicket(fd: FormData) {
       source_payload: remarks,
       material: optStr(fd, "material"),
       charges,
-      party_id: poLine ? null : party,
-      broker_id: poLine ? null : broker,
+      party_id: line ? null : party,
+      broker_id: line ? null : broker,
     })
     .select("id, pid, status, exception_reason")
     .single();
 
   if (error) back("/weighbridge/capture", { error });
-  // A sauda goes through the same check as the operator screen: open PO, its party filled in.
-  if (poLine) {
-    const { error: sErr } = await supabase.rpc("set_ticket_parties", { p_ticket: data.id, p_party: party, p_broker: broker, p_po_line: poLine });
+  // A sauda picked here goes through the same checks as Assign sauda, but needs no approval.
+  if (line && data.status === "awaiting_qc") {
+    const sale = direction === "outbound";
+    let { error: sErr } = await supabase.rpc("set_sauda_at_weighing", { p_ticket: data.id, p_kind: sale ? "so" : "po", p_line: line, p_party: party, p_broker: broker });
+    // Until the approval step is in the database.
+    if (sErr?.code === "PGRST202") {
+      ({ error: sErr } = sale
+        ? await supabase.rpc("set_ticket_sale", { p_ticket: data.id, p_so_line: line })
+        : await supabase.rpc("set_ticket_parties", { p_ticket: data.id, p_party: party, p_broker: broker, p_po_line: line }));
+    }
     if (sErr) redirect(`/weighbridge/assign?t=${data.id}&error=${encodeURIComponent(`Ticket ${data.pid} saved, but the sauda was not: ${sErr.message}`)}`);
   }
   revalidatePath("/weighbridge");
   revalidatePath("/");
   const notice =
     data.status === "awaiting_qc"
-      ? `Ticket ${data.pid} captured — awaiting QC`
+      ? line
+        ? `RST ${rst} saved. It goes to QC next.`
+        : `RST ${rst} saved without a PO or SO. It waits in Assign sauda.`
       : `Ticket ${data.pid} saved as ${data.status}: ${data.exception_reason}`;
+  // "Save + print slip": straight to the weighment slip, print dialog open.
+  if (str(fd, "after") === "print") redirect(`/weighbridge/slip/${data.id}?print=1&notice=${encodeURIComponent(notice)}`);
   redirect(`/weighbridge?id=${data.id}&notice=${encodeURIComponent(notice)}`);
 }
 
@@ -171,6 +183,15 @@ export async function revokeDevice(fd: FormData) {
   back("/weighbridge?tab=machines", { notice: `Key for ${str(fd, "name")} revoked. The machine can no longer send data.` });
 }
 
+/** Where the truck goes after its sauda is assigned. */
+async function nextStep(supabase: Awaited<ReturnType<typeof createClient>>, ticket: string, qc: string) {
+  const [{ data: t }, { data: s }] = await Promise.all([
+    supabase.from("weighbridge_tickets").select("*").eq("id", ticket).maybeSingle(),
+    supabase.from("calc_settings").select("value").eq("key", "sauda_needs_approval").maybeSingle(),
+  ]);
+  return Number(s?.value ?? 0) === 1 && !t?.sauda_approved_at ? "It waits for the accountant's approval." : `It goes to ${qc} next.`;
+}
+
 /** Weighbridge operator screen: put the truck on a sauda (PO). Broker optional = no brokerage. */
 export async function assignSauda(fd: FormData) {
   const ticket = str(fd, "ticket_id");
@@ -184,7 +205,7 @@ export async function assignSauda(fd: FormData) {
     if (error) back(here, { error });
     revalidatePath("/weighbridge");
     revalidatePath("/sales-qc");
-    back("/weighbridge/assign", { notice: `RST ${str(fd, "rst")} is a sale on ${str(fd, "po_no")}. It goes to Sales QC next.` });
+    back("/weighbridge/assign", { notice: `RST ${str(fd, "rst")} is a sale on ${str(fd, "po_no")}. ${await nextStep(supabase, ticket, "Sales QC")}` });
   }
   // One or more POs, in the order they are filled.
   const poLines = fd.getAll("po_line_ids").map(String).filter((x) => /^[0-9a-f-]{36}$/.test(x));
@@ -207,7 +228,8 @@ export async function assignSauda(fd: FormData) {
   if (error) back(here, { error });
   revalidatePath("/weighbridge");
   revalidatePath("/purchase-qc");
+  revalidatePath("/accounts/sauda-approval");
   back("/weighbridge/assign", {
-    notice: `RST ${str(fd, "rst")} is on ${str(fd, "po_no")}${partyName ? ` · party ${partyName}` : ""}. It goes to QC next.`,
+    notice: `RST ${str(fd, "rst")} is on ${str(fd, "po_no")}${partyName ? ` · party ${partyName}` : ""}. ${await nextStep(supabase, ticket, "QC")}`,
   });
 }

@@ -3,6 +3,9 @@
 import { useEffect, useState } from "react";
 import { MANUAL_UNLOCK_EVENT } from "@/lib/weighing-charges";
 
+/** Fired on the window when a weight box changes: { name, kg }. */
+export const WEIGHT_CHANGED_EVENT = "wb-weight-changed";
+
 /**
  * A weight entered in quintals that posts kilograms.
  *
@@ -51,6 +54,10 @@ export function WeightInput({
   const valid = q.trim() !== "" && Number.isFinite(n);
   // 2 decimal places of a quintal is 1 kg / 100, which is finer than any scale here.
   const kgValue = valid ? Math.round(n * 10000) / 100 : "";
+
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent(WEIGHT_CHANGED_EVENT, { detail: { name, kg: kgValue === "" ? null : kgValue } }));
+  }, [name, kgValue]);
 
   return (
     <div>

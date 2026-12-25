@@ -27,7 +27,7 @@ function Submit({ disabled, sale }: { disabled: boolean; sale: boolean }) {
   const { pending } = useFormStatus();
   return (
     <button className="btn-primary min-h-11 w-full text-[15px]" disabled={disabled || pending}>
-      {pending ? "Saving…" : sale ? "Submit — send to Sales QC" : "Submit — send to QC"}
+      {pending ? "Saving…" : sale ? "Submit SO" : "Submit PO"}
     </button>
   );
 }

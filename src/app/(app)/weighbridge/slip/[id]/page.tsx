@@ -4,6 +4,7 @@ import { requireModule } from "@/lib/auth";
 import { PrintButton } from "@/components/print-button";
 import { SlipPrintOptions } from "@/components/slip-print-options";
 import { AutoPrint } from "@/components/auto-print";
+import { Flash } from "@/components/ui";
 import { inWords } from "@/lib/words";
 
 type SlipTicket = {
@@ -50,10 +51,10 @@ const stamp = (v: string | null | undefined) => (v ? `${day(v)} - ${time(v)}` : 
 const kgText = (v: number | null) => (v === null ? "" : `${Math.round(Number(v))} KG`);
 
 /** The weighment slip, laid out as the weighbridge has always printed it. */
-export default async function WeighmentSlipPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ print?: string }> }) {
+export default async function WeighmentSlipPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ print?: string; notice?: string }> }) {
   const { supabase } = await requireModule("weighbridge");
   const { id } = await params;
-  const { print } = await searchParams;
+  const { print, notice } = await searchParams;
   const { data } = await supabase.from("weighbridge_tickets").select("*, parties(name)").eq("id", id).maybeSingle();
   if (!data) notFound();
   const t = data as SlipTicket;
@@ -93,8 +94,15 @@ export default async function WeighmentSlipPage({ params, searchParams }: { para
   return (
     <>
       {print === "1" && <AutoPrint />}
-      <div className="no-print mb-4 flex gap-2">
-        {rcv ? <SlipPrintOptions className="btn-primary" label="Print slip" /> : <PrintButton className="btn-primary" label="Print slip" />}
+      <div className="no-print">
+        <Flash notice={notice} />
+      </div>
+      <div className="no-print mb-4 flex flex-wrap gap-2">
+        {rcv ? (
+          <SlipPrintOptions className="btn-primary" label="Print slip" againLabel="Print again" />
+        ) : (
+          <PrintButton className="btn-primary" label="Print slip" againLabel="Print again" />
+        )}
         <Link href={`/weighbridge?id=${t.id}`} className="btn-secondary">
           Back to ticket
         </Link>

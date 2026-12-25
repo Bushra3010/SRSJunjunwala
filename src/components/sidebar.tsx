@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 import { canOpen, type Access, type NavKey } from "@/lib/roles";
 import { LiveRefresh } from "@/components/live-refresh";
+import { RunningWeight } from "@/components/running-weight";
 
 type Icon = React.ComponentType<{ className?: string; strokeWidth?: number }>;
 type Item = { key: NavKey; href: string; label: string; icon: Icon; children?: { key: NavKey; href: string; label: string }[] };
@@ -72,6 +73,7 @@ const SECTIONS: { title: string; items: Item[] }[] = [
         icon: Landmark,
         children: [
           { key: "accounts", href: "/accounts", label: "Outstanding" },
+          { key: "accounts", href: "/accounts/sauda-approval", label: "Sauda approval" },
           { key: "accounts", href: "/accounts/ledger", label: "Party ledgers" },
           { key: "accounts", href: "/accounts/payments", label: "Payments & receipts" },
           { key: "accounts", href: "/accounts/tally", label: "Tally export" },
@@ -115,6 +117,7 @@ const SECTIONS: { title: string; items: Item[] }[] = [
           { key: "processing", href: "/production/soaking", label: "Soaking tanks" },
           { key: "processing", href: "/production/drying", label: "Dryers" },
           { key: "processing", href: "/production/milling", label: "Milling" },
+          { key: "processing", href: "/production/packing", label: "Rice tanks & packing" },
           { key: "processing", href: "/production/standards", label: "Recovery standards" },
           { key: "processing", href: "/production/trace", label: "Traceability" },
           { key: "processing", href: "/production/reports", label: "Reports" },
@@ -219,6 +222,8 @@ export function AppShell({
           </button>
         )}
       </div>
+
+      {canOpen(access, "weighbridge") && <RunningWeight mini={mini} />}
 
       <nav className="flex-1 overflow-y-auto px-3 py-4" aria-label="Main">
         {SECTIONS.map((sec) => {
