@@ -40,4 +40,4 @@ export type Ticket = {
 export type QcStatus = "draft" | "submitted" | "posted" | "reversed" | "cancelled";
 
 export type Option = { id: string; name: string };
-export type Variety = { id: string; code: string; name: string; default_bag_weight_kg: number; est_yield_pct: number };
+export type Variety = { id: string; code: string; name: string; default_bag_weight_kg: number; est_yield_pct: number; category?: "paddy" | "rice" | null; variety_type?: string | null };

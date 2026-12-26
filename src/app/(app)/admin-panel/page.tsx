@@ -100,7 +100,7 @@ export default async function AdminDashboardPage() {
   if (!d) {
     return (
       <>
-        <PageHeader title="Admin Dashboard" crumbs={[{ label: "Dashboard", href: "/" }]} />
+        <PageHeader title="Admin Dashboard" crumbs={[{ label: "Dashboard", href: "/dashboard" }]} />
         <Flash error={error?.message ?? "Could not load dashboard figures."} />
       </>
     );
@@ -161,7 +161,7 @@ export default async function AdminDashboardPage() {
     <>
       <PageHeader
         title="Admin Dashboard"
-        crumbs={[{ label: "Dashboard", href: "/" }]}
+        crumbs={[{ label: "Dashboard", href: "/dashboard" }]}
         actions={
           <>
             <Link href="/reports" className="btn-secondary">

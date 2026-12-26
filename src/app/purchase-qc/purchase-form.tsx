@@ -56,6 +56,7 @@ export function PurchaseForm({
   locations,
   varieties,
   moisture,
+  saudaVariety,
   action,
 }: {
   id: string;
@@ -63,6 +64,8 @@ export function PurchaseForm({
   locations: Opt[];
   varieties: Opt[];
   moisture: MoistureParams;
+  /** Variety of the sauda on the truck; another variety found by QC is not put on that PO. */
+  saudaVariety?: string;
   action: (fd: FormData) => Promise<void>;
 }) {
   const [f, setF] = useState(initial);
@@ -79,7 +82,7 @@ export function PurchaseForm({
     <form action={action} className="space-y-6">
       <input type="hidden" name="id" value={id} />
       <input type="hidden" name="bag_status" value={f.bag_status} />
-      <input type="hidden" name="po_line_id" value={f.po_line_id} />
+      <input type="hidden" name="po_line_id" value={saudaVariety && f.variety_id !== saudaVariety ? "" : f.po_line_id} />
       <input type="hidden" name="claim_basis" value={f.claim_basis} />
 
       <Section n="01" title="Variety">

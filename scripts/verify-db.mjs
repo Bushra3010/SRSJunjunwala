@@ -116,6 +116,8 @@ async function main() {
   // Older flows below start purchase QC straight on a ticket; "QC only after the sauda" is
   // switched on and tested in its own section at the end.
   await db.query("update public.calc_settings set value = 0 where key = 'qc_needs_sauda'");
+  // Since 26 Dec QC does not wait for the sauda; the checks of the earlier rule run with it switched on.
+  await db.query("update public.calc_settings set value = 1 where key = 'qc_waits_for_sauda'");
   // Older flows below post purchase QC by hand; "no purchase approval" (16 Dec) has its own section at the end.
   await db.query("update public.calc_settings set value = 1 where key = 'purchase_qc_approval'");
   // The accountant's sauda approval and "varieties kept apart" (25 Dec) have their own sections at the end.
@@ -2104,10 +2106,8 @@ async function main() {
     await expectError("the weighbridge operator cannot approve", users.weighbridge_operator, (tx) => tx.query("select public.approve_ticket_sauda($1, $2)", [a.id, pol]), /PERMISSION|not allowed/i);
     await op("select public.set_ticket_saudas($1, null, null, $2::uuid[])", [a.id, [pol2]]);
     await expectError("a sauda changed meanwhile is not approved unseen", users.accountant, (tx) => tx.query("select public.approve_ticket_sauda($1, $2)", [a.id, pol]), /changed meanwhile/);
-    await expectError("sending back needs a reason", users.accountant, (tx) => tx.query("select public.return_ticket_sauda($1, ' ')", [a.id]), /why/);
-    await acc("select public.return_ticket_sauda($1, 'Wrong PO')", [a.id]);
-    let t = await tick(a.id);
-    check("sent back: the PO is off and the reason is on the truck", t.po_line_id === null && t.sauda_return_note === "Wrong PO", JSON.stringify(t));
+    await expectError("the weighbridge operator cannot use the accountant's change", users.weighbridge_operator, (tx) => tx.query("select public.change_ticket_sauda($1, 'po', $2)", [a.id, pol]), /PERMISSION|not allowed/i);
+    let t;
     await op("select public.set_ticket_saudas($1, null, null, $2::uuid[])", [a.id, [pol]]);
     await op("select public.complete_weighing($1, null, 5000)", [a.id]);
     check("the second weight does not wait for the approval", true);
@@ -2118,7 +2118,6 @@ async function main() {
       (tx) => tx.query("select public.set_ticket_saudas($1, null, null, $2::uuid[])", [a.id, [pol2]]), /already approved/);
     check("QC sees it and starts", (await as(users.qc_unloading, (tx) => all(tx, "select * from public.purchase_qc_search('99901')"))).length === 1
       && !!(await as(users.qc_unloading, (tx) => one(tx, "select public.start_qc_inbound($1) as id", [a.id]))).id);
-    await expectError("once QC has started it cannot be sent back", users.accountant, (tx) => tx.query("select public.return_ticket_sauda($1, 'x')", [a.id]), /already started/);
 
     const b = await weigh(99902, "UP41AP0002");
     await op("select public.set_sauda_at_weighing($1, 'po', $2)", [b.id, pol]);
@@ -2136,6 +2135,70 @@ async function main() {
     await acc("select public.approve_ticket_sauda($1, $2)", [d.id, sol]);
     check("…approved: Sales QC starts", !!(await as(users.qc_loading, (tx) => one(tx, "select public.start_qc_outbound($1) as id", [d.id]))).id);
     check("approved trucks are listed for the accountant", (await as(users.accountant, (tx) => all(tx, "select * from public.sauda_approvals(true)"))).length >= 2);
+
+    console.log("\nClient 26 Dec: QC does not wait for the sauda; the accountant corrects a wrong one");
+    await db.query("update public.calc_settings set value = 0 where key in ('qc_waits_for_sauda', 'purchase_qc_approval')");
+    const v2 = (await one(db, "insert into public.varieties (code, name) values ('QCB', 'Paddy QCB') returning id")).id;
+    const pol3 = await as(users.commercial, async (tx) => {
+      const p = await one(tx, "insert into public.purchase_orders (plant_id, supplier_id) values ($1, $2) returning id", [PLANT, ann]);
+      return (await one(tx, "insert into public.po_lines (po_id, line_no, variety_id, ordered_kg, rate_per_qtl) values ($1, 1, $2, 90000, 2300) returning id", [p.id, v2])).id;
+    });
+    const store = (await one(db, "select id from public.locations where active order by code limit 1")).id;
+    const qcIn = (ticket, variety, po = null) => as(users.qc_unloading, async (tx) => {
+      const q = (await one(tx, "select public.start_qc_inbound($1) as id", [ticket])).id;
+      await tx.query("update public.qc_inbound set location_id = $2 where id = $1", [q, store]);
+      await tx.query("insert into public.qc_inbound_lines (qc_id, line_no, variety_id, po_line_id, moisture_pct, sacks_received, returned_sacks, rejected_bags) values ($1, 1, $2, $3, 13, 200, 0, 0)", [q, variety, po]);
+      return q;
+    });
+    const submit = (q) => as(users.qc_unloading, (tx) => tx.query("select public.submit_qc_inbound($1)", [q]));
+    const st = async (q) => (await one(db, "select q.status::text as s, q.supplier_id, l.po_line_id, (select count(*)::int from public.stock_movements m where m.reference_id = q.id) as moves from public.qc_inbound q join public.qc_inbound_lines l on l.qc_id = q.id where q.id = $1", [q]));
+    const e1 = await weigh(99911, "UP41QB0001");
+    check("a truck just weighed is in the QC list with its number, no sauda", (await as(users.qc_unloading, (tx) => all(tx, "select * from public.purchase_qc_search('99911')"))).length === 1);
+    const q1 = await qcIn(e1.id, v);
+    await op("select public.complete_weighing($1, null, 5000)", [e1.id]);
+    await submit(q1);
+    let q = await st(q1);
+    check("QC is entered and kept; nothing is posted without a sauda", q.s === "submitted" && q.moves === 0, JSON.stringify(q));
+    await expectError("…not by hand either", users.qc_head, (tx) => tx.query("select public.post_qc_inbound($1)", [q1]), /no sauda yet/);
+    await op("select public.set_ticket_saudas($1, null, null, $2::uuid[])", [e1.id, [pol3]]);
+    q = await st(q1);
+    check("assigned by the operator, still not posted", q.s === "submitted" && q.moves === 0);
+    const w1 = (await as(users.accountant, (tx) => all(tx, "select * from public.sauda_approvals()"))).find((r) => r.ticket_id === e1.id);
+    check("the accountant sees what QC recorded", w1?.variety === "Paddy QCB" && w1.qc_variety && w1.qc_variety !== w1.variety, JSON.stringify(w1));
+    await expectError("a sauda of another variety than QC found is not approved", users.accountant, (tx) => tx.query("select public.approve_ticket_sauda($1, $2)", [e1.id, pol3]), /QC recorded/);
+    await acc("select public.change_ticket_sauda($1, 'po', $2)", [e1.id, pol]);
+    q = await st(q1); t = await tick(e1.id);
+    check("the accountant puts the right PO on: approved, linked and posted by itself", t.po_line_id === pol && t.sauda_approved_by === users.accountant && q.s === "posted" && q.po_line_id === pol && q.supplier_id === ann && q.moves === 1, JSON.stringify([t, q]));
+    check("…with its purchase slip", !!(await one(db, "select id from public.purchase_slips where qc_id = $1", [q1])));
+    await expectError("after posting it is not changed here", users.accountant, (tx) => tx.query("select public.change_ticket_sauda($1, 'po', $2)", [e1.id, pol2]), /already posted/);
+
+    const e2 = await weigh(99912, "UP41QB0002");
+    const q2 = await qcIn(e2.id, v);
+    await op("select public.set_ticket_saudas($1, null, null, $2::uuid[])", [e2.id, [pol]]);
+    await acc("select public.approve_ticket_sauda($1, $2)", [e2.id, pol]);
+    await submit(q2);
+    check("approved while QC was open: the entry takes the sauda, and waits for the second weight", (await st(q2)).po_line_id === pol && (await st(q2)).s === "submitted");
+    await acc("select public.change_ticket_sauda($1, 'po', $2)", [e2.id, pol2]);
+    await op("select public.complete_weighing($1, null, 5000)", [e2.id]);
+    q = await st(q2);
+    check("an approved sauda is corrected too, and the second weight posts it", q.po_line_id === pol2 && q.s === "posted", JSON.stringify(q));
+
+    const e3 = await weigh(99913, "UP41QB0003", "outbound");
+    const q3 = await as(users.qc_loading, async (tx) => {
+      const x = (await one(tx, "select public.start_qc_outbound($1) as id", [e3.id])).id;
+      await tx.query("update public.qc_outbound set location_id = $2, driver_phone = '9876543210' where id = $1", [x, store]);
+      await tx.query("insert into public.qc_outbound_lines (qc_id, line_no, variety_id, bags, bag_weight_kg) values ($1, 1, $2, 10, 50)", [x, v]);
+      await tx.query("select public.submit_qc_outbound($1)", [x]);
+      return x;
+    });
+    check("Sales QC is entered without an SO", !!(await as(users.qc_loading, (tx) => one(tx, "select public.dispatch_loading_details($1) as d", [q3]))));
+    await op("select public.complete_weighing($1, 25000, null)", [e3.id]);
+    await expectError("…but not posted", users.qc_head, (tx) => tx.query("select public.post_qc_outbound($1, 'x')", [q3]), /no sales order/);
+    await op("select public.set_ticket_sale($1, $2)", [e3.id, sol]);
+    await expectError("…nor before the approval", users.qc_head, (tx) => tx.query("select public.post_qc_outbound($1, 'x')", [q3]), /waiting for the accountant/);
+    await acc("select public.approve_ticket_sauda($1, $2)", [e3.id, sol]);
+    await as(users.qc_head, (tx) => tx.query("select public.post_qc_outbound($1, 'x')", [q3]));
+    check("approved: it posts on the SO", (await one(db, "select so_line_id from public.qc_outbound_lines where qc_id = $1", [q3])).so_line_id === sol);
   }
 
   console.log("\nClient 25 Dec: tanks per variety, packing from the tank, recovery per variety");
@@ -2163,13 +2226,6 @@ async function main() {
       } finally { await db.exec("select set_config('app.via_rpc', 'off', false)"); }
     };
     const fails = async (name, p, re) => { let m = ""; try { await p(); } catch (e) { m = e.message; } check(name, re.test(m), `(got: ${m || "success"})`); };
-    await pm("select public.assign_tank_variety($1, $2)", [eq["TANK-1"], v680]);
-    await pm("select public.assign_tank_variety($1, $2)", [eq["TANK-2"], v640]);
-    await fails("a tank assigned to 680 refuses 640", () => mk("soaking", eq["TANK-1"], v640), /TANK_VARIETY/);
-    check("…and takes 680, while 640 soaks in its own tank", !!(await mk("soaking", eq["TANK-1"], v680)) && !!(await mk("soaking", eq["TANK-2"], v640)));
-    await pm("select public.assign_tank_variety($1, null)", [eq["TANK-1"]]);
-    await pm("select public.assign_tank_variety($1, null)", [eq["TANK-2"]]);
-
     const toDryer = async (id, d) => {
       await db.exec("select set_config('app.via_rpc', 'on', false)");
       try { await db.query("update public.production_batches set target_dryer_id = $2 where id = $1", [id, d]); } finally { await db.exec("select set_config('app.via_rpc', 'off', false)"); }
@@ -2194,10 +2250,10 @@ async function main() {
     const tank = (name, v, cap = null, gr = null) => pm("select public.save_rice_tank(null, $1, $2, $3, $4) as id", [name, cap, v, gr]).then((r) => r.id);
     const T680 = await tank("Rice Tank 1", v680, 6000);
     const T640 = await tank("Rice Tank 2", v640);
-    await expectError("640 rice cannot go into the 680 tank", users.milling_operator, (tx) => tx.query("select public.fill_rice_tank($1, $2)", [T680, o640]), /TANK_VARIETY/);
     await expectError("broken cannot go into a rice tank", users.milling_operator, (tx) => tx.query("select public.fill_rice_tank($1, $2)", [T680, b680]), /TANK_GRADE/);
     await expectError("a tank is not filled over its capacity", users.milling_operator, (tx) => tx.query("select public.fill_rice_tank($1, $2)", [T680, o680]), /TANK_FULL/);
     const fill = (await mo("select public.fill_rice_tank($1, $2, 6000) as id", [T680, o680])).id;
+    await expectError("640 rice cannot go into the 680 tank", users.milling_operator, (tx) => tx.query("select public.fill_rice_tank($1, $2)", [T680, o640]), /TANK_VARIETY/);
     await mo("select public.fill_rice_tank($1, $2) as id", [T640, o640]);
     const left = await as(users.management, (tx) => all(tx, "select * from public.outputs_for_tanks() where variety_id = any($1::uuid[])", [[v680, v640]]));
     check("outputs still to be put in a tank: 100 kg of 680 and the broken", left.length === 2 && left.reduce((x, r) => x + Number(r.left_kg), 0) === 600, JSON.stringify(left));
@@ -2222,6 +2278,100 @@ async function main() {
     await pm("select public.cancel_packing($1, 'Counted wrong')", [pid]);
     r = await recov();
     check("a cancelled packing goes back into the tank", Number(r["Paddy 680"].packed_kg) === 0 && Number(r["Paddy 680"].in_tanks_kg) === 6000);
+  }
+
+  console.log("\nClient 26 Dec: rice length from the grader, one length at a time in a rice tank");
+  {
+    const pm = (sql, args) => as(users.production_manager, (tx) => one(tx, sql, args));
+    const mo = (sql, args) => as(users.milling_operator, (tx) => one(tx, sql, args));
+    const g = (await all(db, "select id, code from public.rice_grades")).reduce((x, r) => ({ ...x, [r.code]: r.id }), {});
+    const v = async (code, pct) => (await one(db, "insert into public.varieties (code, name, est_yield_pct) values ($1, $1, $2) returning id", [code, pct])).id;
+    const paddy = await v("GPADDY", 65), L68 = await v("G68", 60), L67 = await v("G67", 50);
+    const raw = async (sql, args) => { await db.exec("select set_config('app.via_rpc', 'on', false)"); try { return await one(db, sql, args); } finally { await db.exec("select set_config('app.via_rpc', 'off', false)"); } };
+    const mill = (kg, out, from, to) => raw(`insert into public.production_batches (batch_no, stage, plant_id, status, equipment_id, variety_id, input_kg, output_kg, started_at, ended_at)
+      values (public.next_batch_no('milling'), 'milling', $1, $2::public.batch_status, $3, $4, $5, $6, now() + $7::interval, now() + $8::interval) returning id`,
+      [PLANT, to ? "completed" : "running", eq["MILL-1"], paddy, kg, out, from, to]).then((r) => r.id);
+    const soak = await raw(`insert into public.production_batches (batch_no, stage, plant_id, status, equipment_id, variety_id, input_kg, started_at)
+      values (public.next_batch_no('soaking'), 'soaking', $1, 'running', $2, $3, 100, now()) returning id`, [PLANT, eq["TANK-1"], paddy]);
+    check("a soaking tank takes whatever paddy comes", !!soak.id);
+    await raw("update public.production_batches set status = 'cancelled' where id = $1 returning id", [soak.id]);
+
+    await expectError("a soaking operator cannot change the grader", users.soaking_operator, (tx) => tx.query("select public.set_grader($1, $2)", [eq["MILL-1"], L68]), /PERMISSION|not allowed/i);
+    const run = await mill(10000, null, "-2 hours", null);
+    const std = async (id) => Number((await one(db, "select public.milling_standard_output_kg($1) as k", [id])).k);
+    check("no grader setting: the paddy's own standard is used", (await std(run)) === 6500);
+    await mo("select public.set_grader($1, $2)", [eq["MILL-1"], L68]);
+    await db.query("update public.grader_runs set started_at = now() - interval '2 hours' where variety_id = $1", [L68]);
+    check("grader on 6.8: its standard is used", (await std(run)) === 6000);
+    await db.query("update public.grader_runs set ended_at = now() - interval '1 hour' where variety_id = $1", [L68]);
+    await db.query("insert into public.grader_runs (line_id, variety_id, started_at) values ($1, $2, now() - interval '1 hour')", [eq["MILL-1"], L67]);
+    check("grader changed half way: both standards by time", Math.abs((await std(run)) - 5500) < 5, String(await std(run)));
+    await raw("update public.production_batches set status = 'cancelled' where id = $1 returning id", [run]);
+    await mo("select public.set_grader($1, $2)", [eq["MILL-1"], L67]);
+    check("setting the same length again adds nothing", Number((await one(db, "select count(*) as n from public.grader_runs where variety_id = $1", [L67])).n) === 1);
+
+    // Two batches: the first on 6.8, the second made both lengths.
+    const m1 = await mill(10000, 6000, "-110 minutes", "-80 minutes");
+    const m2 = await mill(12000, 6500, "-70 minutes", "-30 minutes");
+    const out = (m, kg, len = null, gr = g.WAND1) => mo("select public.record_production_output($1, $2, $3, null, null, null, null, $4) as id", [m, gr, kg, len]).then((r) => r.id);
+    const varOf = async (id) => (await one(db, "select variety_id from public.production_batches where id = $1", [id])).variety_id;
+    const o1 = await out(m1, 5800), o2 = await out(m2, 4000), o3 = await out(m2, 2000, L68);
+    check("an output takes the length the grader was on, or the one chosen", (await varOf(o1)) === L68 && (await varOf(o2)) === L67 && (await varOf(o3)) === L68);
+    const today = (await one(db, "select (now() at time zone 'Asia/Kolkata')::date::text as d, ((now() - interval '80 minutes') at time zone 'Asia/Kolkata')::date::text as f"));
+    const rec = (await as(users.management, (tx) => all(tx, "select * from public.variety_recovery($1::date, $2::date)", [today.f, today.d]))).reduce((x, r) => ({ ...x, [r.variety]: r }), {});
+    check("recovery per length; a batch with two lengths shares its paddy by the rice made", Number(rec.G68.paddy_kg) === 14000 && Number(rec.G68.rice_kg) === 7800 && Number(rec.G68.standard_pct) === 60
+      && Number(rec.G67.paddy_kg) === 8000 && Number(rec.G67.rice_kg) === 4000 && !rec.GPADDY, JSON.stringify(rec));
+
+    const T = (await pm("select public.save_rice_tank(null, 'Shared tank', null, null, null) as id")).id;
+    const bal = async () => Number((await one(db, "select public.rice_tank_balance_kg($1) as b", [T])).b);
+    const len = async () => (await one(db, "select variety_id from public.rice_tanks where id = $1", [T])).variety_id;
+    await mo("select public.fill_rice_tank($1, $2)", [T, o1]);
+    check("an empty tank takes the length put in it", (await len()) === L68 && (await bal()) === 5800);
+    await expectError("6.7 does not go on top of 6.8", users.milling_operator, (tx) => tx.query("select public.fill_rice_tank($1, $2)", [T, o2]), /TANK_VARIETY/);
+    const pk = (await mo("select public.pack_from_tank($1, 50, 114) as no", [T])).no;
+    await expectError("an operator cannot write off more than 1 q", users.milling_operator, (tx) => tx.query("select public.set_rice_tank_count($1, 300, 'x')", [T]), /production manager/);
+    await mo("select public.set_rice_tank_count($1, 0, 'Tank is empty')", [T]);
+    await mo("select public.fill_rice_tank($1, $2)", [T, o2]);
+    check("once empty, the same tank takes 6.7", (await len()) === L67 && (await bal()) === 4000);
+    const pid = (await one(db, "select id from public.rice_packings where packing_no = $1", [pk])).id;
+    await expectError("an old 6.8 packing cannot go back on top of 6.7", users.production_manager, (tx) => tx.query("select public.cancel_packing($1, 'x')", [pid]), /TANK_VARIETY/);
+
+    console.log("\nClient 26 Dec: opening stock per variety, slip format");
+    await db.query("update public.varieties set std_tank_kg = 3000 where id = $1", [paddy]);
+    const loc = async (kind) => (await one(db, "insert into public.locations (plant_id, code, name, kind) values ($1, 'OP' || $2, 'Opening ' || $2, $2::public.location_kind) returning id", [PLANT, kind])).id;
+    const yard = await loc("yard"), store = await loc("finished_store");
+    const req = randomUUID();
+    const add = (role, kind, l, lines, r = null) => as(users[role], (tx) => one(tx, "select public.add_opening_stock($1, $2, $3::jsonb, null, null, $4) as n", [kind, l, JSON.stringify(lines), r]));
+    await expectError("a weighbridge operator cannot enter opening stock", users.weighbridge_operator, (tx) => tx.query("select public.add_opening_stock('paddy', $1, $2::jsonb)", [yard, JSON.stringify([{ variety_id: paddy, qty_kg: 1 }])]), /PERMISSION|not allowed/i);
+    await expectError("rice does not go to the yard", users.admin, (tx) => tx.query("select public.add_opening_stock('rice', $1, $2::jsonb)", [yard, JSON.stringify([{ variety_id: L68, qty_kg: 1 }])]), /not a rice store/);
+    await add("admin", "paddy", yard, [{ variety_id: paddy, qty_kg: 5000 }], req);
+    await add("admin", "paddy", yard, [{ variety_id: paddy, qty_kg: 5000 }], req);
+    await add("management", "rice", store, [{ variety_id: L68, qty_kg: 9000 }, { variety_id: L67, qty_kg: 700, tank_id: T }]);
+    const stock = async (vr, l) => Number((await one(db, "select coalesce(sum(qty_kg), 0) as k from public.stock_movements where variety_id = $1 and location_id = $2", [vr, l])).k);
+    check("opening stock is in inventory once, though saved twice", (await stock(paddy, yard)) === 5000 && (await stock(L68, store)) === 9000 && (await stock(L67, store)) === 700);
+    check("…and rice lying in a tank is in that tank", (await bal()) === 4700);
+    const waiting = async () => Number((await as(users.management, (tx) => one(tx, "select waiting_kg from public.unloaded_paddy_summary() where variety_id = $1", [paddy])))?.waiting_kg ?? 0);
+    check("opening paddy waits for soaking", (await waiting()) === 5000);
+    const busy = new Set((await all(db, "select equipment_id from public.production_batches where stage = 'soaking' and (status = 'running' or (status = 'completed' and public.batch_available_kg(id) >= 1))")).map((r) => r.equipment_id));
+    const freeTank = ["TANK-1", "TANK-2", "TANK-3", "TANK-4", "TANK-5", "TANK-6"].map((k) => eq[k]).find((x) => x && !busy.has(x));
+    const s1 = (await as(users.soaking_operator, (tx) => one(tx, "select public.start_soaking_standard($1, $2) as id", [freeTank, paddy]))).id;
+    check("a tank takes only its standard weight from it", (await waiting()) === 2000 && (await stock(paddy, yard)) === 2000);
+    const op = await all(db, "select id, variety_id from public.opening_stock where cancelled_at is null");
+    const idOf = (x) => op.find((r) => r.variety_id === x).id;
+    await expectError("an entry partly used cannot be cancelled", users.admin, (tx) => tx.query("select public.cancel_opening_stock($1, 'x')", [idOf(paddy)]), /partly used/);
+    await as(users.admin, (tx) => one(tx, "select public.cancel_opening_stock($1, 'Wrong')", [idOf(L67)]));
+    check("a wrong entry leaves inventory and the tank", (await stock(L67, store)) === 0 && (await bal()) === 4000);
+    await pm("select public.cancel_production_batch($1, 'x')", [s1]);
+    check("a cancelled soaking gives the paddy back", (await waiting()) === 5000);
+
+    await expectError("a category is paddy or rice only", users.admin, (tx) => tx.query("update public.varieties set category = 'dal' where id = $1", [L68]), /check constraint/);
+    await as(users.admin, (tx) => tx.query("update public.varieties set category = 'rice', variety_type = 'Hybrid' where id = $1", [L68]));
+    await as(users.weighbridge_operator, (tx) => one(tx, "select public.save_weighment_slip_format($1::jsonb)", [JSON.stringify({ party: false, signatures: true })]));
+    const f = await as(users.weighbridge_operator, (tx) => one(tx, "select parts from public.weighment_slip_format"));
+    check("the slip format is kept", f.parts.party === false && f.parts.signatures === true);
+    await expectError("a soaking operator cannot change the slip", users.soaking_operator, (tx) => tx.query("select public.save_weighment_slip_format('{}'::jsonb)"), /PERMISSION|not allowed/i);
+    const so = await one(db, "select t.id, s.so_no from public.weighbridge_tickets t join public.so_lines l on l.id = t.so_line_id join public.sales_orders s on s.id = l.so_id limit 1");
+    if (so) check("the slip can show the order number", (await as(users.weighbridge_operator, (tx) => one(tx, "select public.weighment_slip_order($1) as o", [so.id]))).o.order_no === so.so_no);
   }
 
   console.log("\nGo-live clean-up script (supabase/cleanup_2026-12-20_clear_truck_data.sql)");

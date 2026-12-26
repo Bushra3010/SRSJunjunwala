@@ -95,6 +95,7 @@ export default async function WeighbridgePage({ searchParams }: { searchParams: 
             href: "/weighbridge?tab=exceptions",
           },
           { key: "cycles", label: "RST cycles", href: "/weighbridge?tab=cycles" },
+          ...(hasRole(profile, TICKET_CAPTURERS) ? [{ key: "slip-format", label: "Slip format", href: "/weighbridge/slip-format" }] : []),
           ...(hasRole(profile, ["admin", "management"]) ? [{ key: "machines", label: "Machines (API)", href: "/weighbridge?tab=machines" }] : []),
         ]}
       />

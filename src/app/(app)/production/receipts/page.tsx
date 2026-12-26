@@ -143,19 +143,19 @@ export default async function ReceiptsPage({ searchParams }: { searchParams: Pro
                         <BatchLink no={b.batch_no} />
                       </td>
                       <td className="font-bold text-ink">
-                        {s.rst} <span className="text-[11px] font-normal text-muted">{s.rst_cycle}</span>
+                        {s.opening ? `Opening ${s.lot_no}` : s.rst} <span className="text-[11px] font-normal text-muted">{s.rst_cycle}</span>
                       </td>
                       <td className="whitespace-nowrap">{s.vehicle_no}</td>
                       <td>{s.supplier ?? "—"}</td>
                       <td>{s.broker ?? "—"}</td>
                       <td>{s.variety}</td>
                       <td className="text-right text-xs whitespace-nowrap tabular-nums">
-                        {Number(s.gross_kg).toLocaleString("en-IN")} / {Number(s.tare_kg).toLocaleString("en-IN")} / {Number(s.net_kg).toLocaleString("en-IN")} kg
+                        {s.opening ? "—" : `${Number(s.gross_kg).toLocaleString("en-IN")} / ${Number(s.tare_kg).toLocaleString("en-IN")} / ${Number(s.net_kg).toLocaleString("en-IN")} kg`}
                       </td>
                       <td className="text-right">
                         <Qty kg={b.output_kg} />
                       </td>
-                      <td className="text-xs whitespace-nowrap">{dateTime(String(s.weighed_at ?? ""))}</td>
+                      <td className="text-xs whitespace-nowrap">{s.opening ? "—" : dateTime(String(s.weighed_at ?? ""))}</td>
                       <td className="text-xs">{s.qc_user ?? "—"}</td>
                       <td>
                         <StatusBadge status={b.status} />

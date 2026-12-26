@@ -43,10 +43,13 @@ export const BULK_SPECS: Record<BulkKind, { title: string; cols: Col[]; example:
       { key: "code", label: "Code (optional)", aliases: ["code", "short code"] },
       { key: "bag", label: "Bag weight kg (optional)", aliases: ["bag", "bag weight", "bag weight kg", "bag kg"], hint: "default 50" },
       { key: "yield", label: "Yield % (optional)", aliases: ["yield", "yield %", "yield pct", "est yield"], hint: "default 65" },
+      { key: "category", label: "Paddy / rice (optional)", aliases: ["category", "paddy/rice", "paddyrice", "kind"], hint: "paddy or rice" },
+      { key: "type", label: "Type of rice (optional)", aliases: ["type", "type of rice", "rice type"] },
+      { key: "length", label: "Length (optional)", aliases: ["length", "rice length"] },
     ],
     example: [
-      ["1121 Basmati", "1121", "50", "62"],
-      ["Sharbati", "", "", ""],
+      ["Hybrid 6.7 MM", "H67", "50", "62", "rice", "Hybrid", "6.70"],
+      ["Sharbati Paddy", "", "", "", "paddy", "", ""],
     ],
   },
   locations: {
@@ -62,6 +65,12 @@ export const BULK_SPECS: Record<BulkKind, { title: string; cols: Col[]; example:
     ],
   },
 };
+
+/** "Rice" / "chawal" / "paddy" / "dhan" as typed in Excel. */
+export function varietyCategory(v?: string): "paddy" | "rice" | null {
+  const k = (v ?? "").trim().toLowerCase();
+  return /^(rice|chawal|चावल)$/.test(k) ? "rice" : /^(paddy|dhan|dhaan|धान)$/.test(k) ? "paddy" : null;
+}
 
 const PARTY_KINDS = ["supplier", "customer", "both"];
 const LOCATION_KINDS = ["yard", "raw_store", "processing", "finished_store", "other"];

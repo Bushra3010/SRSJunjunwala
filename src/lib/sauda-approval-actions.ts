@@ -16,13 +16,14 @@ export async function approveSauda(fd: FormData) {
   const { error } = await supabase.rpc("approve_ticket_sauda", { p_ticket: str(fd, "ticket_id"), p_line: str(fd, "line_id") });
   if (error) back(page(fd), { error });
   refresh();
-  back(page(fd), { notice: `RST ${str(fd, "rst")} approved. It goes to QC next.` });
+  back(page(fd), { notice: `RST ${str(fd, "rst")} approved.` });
 }
 
-export async function returnSauda(fd: FormData) {
+/** The accountant puts the right PO / SO on the truck; that approves it as well. */
+export async function changeSauda(fd: FormData) {
   const supabase = await createClient();
-  const { error } = await supabase.rpc("return_ticket_sauda", { p_ticket: str(fd, "ticket_id"), p_reason: str(fd, "reason") });
+  const { error } = await supabase.rpc("change_ticket_sauda", { p_ticket: str(fd, "ticket_id"), p_kind: str(fd, "kind") === "so" ? "so" : "po", p_line: str(fd, "line_id") });
   if (error) back(page(fd), { error });
   refresh();
-  back(page(fd), { notice: `RST ${str(fd, "rst")} sent back to Assign sauda.` });
+  back(page(fd), { notice: `RST ${str(fd, "rst")}: sauda corrected and approved.` });
 }

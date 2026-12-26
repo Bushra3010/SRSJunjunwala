@@ -582,10 +582,7 @@ export function UnloadedSummary({ rows }: { rows: UnloadedRow[] }) {
 
 /** One click: fill this tank with the variety's standard weight from the unloaded total. */
 export function SoakingStartButton({ tank, rows, back }: { tank: Equipment; rows: UnloadedRow[]; back: string }) {
-  // A tank assigned to a variety takes only that one.
-  const own = tank.variety_id ? rows.filter((r) => r.variety_id === tank.variety_id) : rows;
-  const usable = own.filter((r) => r.std_tank_kg);
-  if (rows.length && !own.length) return <p className="text-[11px] text-muted">None of this tank&apos;s variety is unloaded.</p>;
+  const usable = rows.filter((r) => r.std_tank_kg);
   if (!rows.length) return <p className="text-[11px] text-muted">Nothing unloaded to soak.</p>;
   if (!usable.length) return <p className="text-[11px] text-[#b5532f]">Set the standard weight per tank in Admin → Masters.</p>;
   return (

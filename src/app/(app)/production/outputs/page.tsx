@@ -4,7 +4,7 @@ import { BatchFilters, BatchLink, CancelForm, ProductionNav, Qty } from "@/compo
 import { hasRole, requireModule } from "@/lib/auth";
 import { PRODUCTION_APPROVERS, PRODUCTION_QUALITY, STAGE_OPERATORS } from "@/lib/roles";
 import { dateTime } from "@/lib/format";
-import { loadMasters, q, readyBatches, stageHistory, type StageSP } from "@/lib/production";
+import { loadMasters, q, readyBatches, riceLengths, stageHistory, type StageSP } from "@/lib/production";
 import { approveQuantity, confirmOutput, recordOutput, setQuality } from "../actions";
 
 export const metadata = { title: "Final output · Production" };
@@ -27,7 +27,7 @@ export default async function OutputsPage({ searchParams }: { searchParams: Prom
   const outIds = history.batches.map((b) => b.id);
   const { data: edges } = outIds.length ? await supabase.from("batch_inputs").select("child_id, parent_id").in("child_id", outIds) : { data: [] };
   const parentOf = new Map((edges ?? []).map((e) => [e.child_id, e.parent_id]));
-  // Recent milling batches whose outputs are compared with the variety's standards.
+  // Recent milling batches whose outputs are compared with the standards of the length made.
   const { data: recentMills } = await supabase
     .from("production_batches")
     .select("id")
@@ -37,24 +37,40 @@ export default async function OutputsPage({ searchParams }: { searchParams: Prom
     .limit(8);
   const millIds = [...new Set([...parentOf.values(), ...ready.map((r) => r.batch.id), ...(recentMills ?? []).map((r) => r.id)])];
   const { data: mills } = millIds.length
-    ? await supabase.from("production_batches").select("id, batch_no, input_kg, output_kg, variety_id, ended_at, status").in("id", millIds)
+    ? await supabase.from("production_batches").select("id, batch_no, input_kg, output_kg, variety_id, equipment_id, ended_at, status").in("id", millIds)
     : { data: [] };
-  const varietyIds = [...new Set((mills ?? []).map((x) => x.variety_id).filter(Boolean))] as string[];
-  const { data: stdRows } = varietyIds.length
-    ? await supabase.from("variety_output_standards").select("variety_id, grade_id, std_pct, min_pct, max_pct").in("variety_id", varietyIds)
-    : { data: [] };
+  const [{ data: stdRows }, { data: runs }] = await Promise.all([
+    supabase.from("variety_output_standards").select("variety_id, grade_id, std_pct, min_pct, max_pct"),
+    supabase.from("grader_runs").select("line_id, variety_id, started_at, ended_at").order("started_at", { ascending: false }).limit(200),
+  ]);
+  // The length the grader was set to when a milling batch ended.
+  const graderAt = (line: string | null, at: string | null) =>
+    at ? (runs ?? []).find((r) => r.line_id === line && r.started_at <= at && (!r.ended_at || r.ended_at >= at))?.variety_id : undefined;
+  const lengths = riceLengths(m);
   const stdOf = (varietyId: string | null, gradeId: string) => (stdRows ?? []).find((r) => r.variety_id === varietyId && r.grade_id === gradeId);
   const millById = new Map((mills ?? []).map((x) => [x.id, x]));
   // Recorded outputs per milling batch for the actual-vs-reference comparison.
   const { data: siblings } = millIds.length
-    ? await supabase.from("batch_inputs").select("parent_id, qty_kg, child:production_batches!batch_inputs_child_id_fkey(grade_id, status)").in("parent_id", millIds)
+    ? await supabase.from("batch_inputs").select("parent_id, qty_kg, child:production_batches!batch_inputs_child_id_fkey(grade_id, status, variety_id)").in("parent_id", millIds)
     : { data: [] };
+
+  // Compared with the standard of the length most of it was recorded as, else the grader's, else the paddy's own.
+  const madeLength = (millId: string, paddy: string | null): string | null => {
+    const kg = new Map<string, number>();
+    for (const x of siblings ?? []) {
+      const c = x.child as unknown as { status: string; variety_id: string | null } | null;
+      if (x.parent_id === millId && c?.variety_id && c.status !== "cancelled") kg.set(c.variety_id, (kg.get(c.variety_id) ?? 0) + Number(x.qty_kg));
+    }
+    const top = [...kg.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+    const mill = millById.get(millId);
+    return top ?? graderAt(mill?.equipment_id ?? null, mill?.ended_at ?? null) ?? paddy;
+  };
 
   return (
     <>
       <PageHeader
         title="Final rice output"
-        description="Record each rice grade and by-product separately. Actual recovery is compared with the variety's standards (Production → Recovery standards) and flagged when it is outside the allowed range."
+        description="Record each rice grade and by-product separately. Actual recovery is compared with the standards of the length made (Production → Recovery standards) and flagged when it is outside the allowed range."
         crumbs={[{ label: "Production", href: "/production" }]}
       />
       <ProductionNav active="outputs" />
@@ -75,7 +91,7 @@ export default async function OutputsPage({ searchParams }: { searchParams: Prom
                       <div className="mt-1 text-[12px] text-muted">
                         Paddy in {q(mb.input_kg)} · rice out {q(mb.output_kg)} · <b className="text-ink">{q(available)} not yet graded</b>
                       </div>
-                      <RecoveryTable mill={mb} recorded={recorded} grades={m.grades} stdOf={stdOf} />
+                      <RecoveryTable mill={{ input_kg: mb.input_kg, variety_id: madeLength(mb.id, mb.variety_id) }} recorded={recorded} grades={m.grades} stdOf={stdOf} />
                     </div>
                     <form action={recordOutput} className="grid content-start gap-3 rounded-md border border-line bg-[#fbf8ef] p-3 sm:grid-cols-2">
                       <input type="hidden" name="milling_id" value={mb.id} />
@@ -89,6 +105,17 @@ export default async function OutputsPage({ searchParams }: { searchParams: Prom
                           {m.grades.map((g) => (
                             <option key={g.id} value={g.id}>
                               {g.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="label">Rice length</label>
+                        <select name="rice_variety_id" className="input" defaultValue={graderAt(millById.get(mb.id)?.equipment_id ?? null, mb.ended_at) ?? ""}>
+                          <option value="">As the paddy ({mb.variety_id ? m.varietyById.get(mb.variety_id)?.name : "mixed"})</option>
+                          {lengths.map((v) => (
+                            <option key={v.id} value={v.id}>
+                              {v.name}
                             </option>
                           ))}
                         </select>
@@ -136,7 +163,7 @@ export default async function OutputsPage({ searchParams }: { searchParams: Prom
                       {mb.variety_id ? m.varietyById.get(mb.variety_id)?.name : "Mixed variety"} · {q(mb.input_kg)} paddy · {dateTime(mb.ended_at)}
                     </span>
                   </div>
-                  <RecoveryTable mill={mb} recorded={recorded} grades={m.grades} stdOf={stdOf} />
+                  <RecoveryTable mill={{ input_kg: mb.input_kg, variety_id: madeLength(mb.id, mb.variety_id) }} recorded={recorded} grades={m.grades} stdOf={stdOf} />
                 </div>
               );
             })}
@@ -174,7 +201,10 @@ export default async function OutputsPage({ searchParams }: { searchParams: Prom
                         <BatchLink no={b.batch_no} />
                         {!live && <div className="text-[11px] text-muted">Cancelled: {b.cancel_reason}</div>}
                       </td>
-                      <td className="font-bold text-ink">{m.gradeById.get(b.grade_id!)?.name}</td>
+                      <td className="font-bold text-ink">
+                        {m.gradeById.get(b.grade_id!)?.name}
+                        <div className="text-[11px] font-normal text-muted">{b.variety_id ? m.varietyById.get(b.variety_id)?.name : ""}</div>
+                      </td>
                       <td className="text-right">
                         <Qty kg={b.output_kg} />
                       </td>

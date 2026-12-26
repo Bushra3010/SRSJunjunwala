@@ -107,6 +107,7 @@ export async function recordOutput(fd: FormData) {
     p_request: optStr(fd, "request_id"),
     p_remarks: optStr(fd, "remarks"),
     p_authorization: optStr(fd, "authorization"),
+    ...(optStr(fd, "rice_variety_id") ? { p_rice_variety: optStr(fd, "rice_variety_id") } : {}),
   });
   if (error) back(path, { error });
   const { data: b } = await supabase.from("production_batches").select("batch_no").eq("id", data).single();
@@ -384,14 +385,6 @@ export async function saveVarietyRecovery(fd: FormData) {
   const { error } = await supabase.rpc("set_variety_recovery", { p_variety: id, p_length: str(fd, "rice_length"), p_rice_pct: pct });
   if (error) back(path, { error });
   done(path, "Length and rice % saved");
-}
-
-export async function assignTankVariety(fd: FormData) {
-  const path = backPath(fd, "/production/standards");
-  const supabase = await createClient();
-  const { error } = await supabase.rpc("assign_tank_variety", { p_tank: str(fd, "tank_id"), p_variety: optStr(fd, "variety_id") });
-  if (error) back(path, { error });
-  done(path, `${str(fd, "tank_name")} saved`);
 }
 
 /** Add a new output (rice grade or by-product such as polish or husk). */

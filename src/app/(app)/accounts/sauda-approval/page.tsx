@@ -1,5 +1,5 @@
 import { AccountsNav } from "@/components/accounts";
-import { SaudaApprovalButtons } from "@/components/sauda-approval-buttons";
+import { SaudaApprovalButtons, type SaudaChoice } from "@/components/sauda-approval-buttons";
 import { Badge, Card, Empty, Flash, Note, PageHeader } from "@/components/ui";
 import { hasRole, requireModule } from "@/lib/auth";
 import { dateTime, wt } from "@/lib/format";
@@ -26,16 +26,25 @@ type Row = {
   remaining_kg: number | null;
   approved_at: string | null;
   approved_by: string | null;
+  /** Both there once QC no longer waits for the sauda. */
+  ticket_status?: string;
+  qc_variety?: string | null;
 };
 
-/** Trucks whose PO / SO was assigned after weighing. They reach QC only once approved here. */
+/** Trucks whose PO / SO was assigned after weighing. QC goes on meanwhile; its entry is posted once approved here. */
 export default async function SaudaApprovalPage({ searchParams }: { searchParams: Promise<{ error?: string; notice?: string }> }) {
   const sp = await searchParams;
   const { supabase, profile } = await requireModule("accounts");
   const can = hasRole(profile, SAUDA_APPROVERS);
-  const [waiting, done] = can
-    ? await Promise.all([supabase.rpc("sauda_approvals", { p_done: false }), supabase.rpc("sauda_approvals", { p_done: true })])
-    : [null, null];
+  const [waiting, done, pos, sos] = can
+    ? await Promise.all([
+        supabase.rpc("sauda_approvals", { p_done: false }),
+        supabase.rpc("sauda_approvals", { p_done: true }),
+        supabase.rpc("weighbridge_open_saudas", { p_direction: "inbound" }),
+        supabase.rpc("weighbridge_open_saudas", { p_direction: "outbound" }),
+      ])
+    : [null, null, null, null];
+  const choices = { poLines: (pos?.data ?? []) as SaudaChoice[], soLines: (sos?.data ?? []) as SaudaChoice[] };
 
   const table = (rows: Row[], approved: boolean) => (
     <div className="overflow-x-auto">
@@ -69,6 +78,7 @@ export default async function SaudaApprovalPage({ searchParams }: { searchParams
               </td>
               <td>
                 {r.variety ?? "—"}
+                {r.qc_variety && r.qc_variety !== r.variety && <div className="text-[11px] font-bold text-red-700">QC found: {r.qc_variety}</div>}
                 <div className="text-[11px] text-muted">{r.rate_per_qtl == null ? "Rate not set" : `₹ ${Number(r.rate_per_qtl).toLocaleString("en-IN")} / q`}</div>
               </td>
               <td className="num">
@@ -80,10 +90,14 @@ export default async function SaudaApprovalPage({ searchParams }: { searchParams
                   <>
                     {r.approved_by ?? "—"}
                     <div className="mb-1 text-muted">{r.approved_at ? dateTime(r.approved_at) : ""}</div>
-                    <SaudaApprovalButtons ticketId={r.ticket_id} lineId={r.line_id} rst={r.rst} back="/accounts/sauda-approval" approved />
+                    {r.ticket_status === "posted" ? (
+                      <span className="text-muted">{r.direction === "inbound" ? "Posted. Change its PO on the purchase slip." : "Posted."}</span>
+                    ) : (
+                      <SaudaApprovalButtons ticketId={r.ticket_id} lineId={r.line_id} rst={r.rst} direction={r.direction} {...choices} back="/accounts/sauda-approval" approved />
+                    )}
                   </>
                 ) : (
-                  <SaudaApprovalButtons ticketId={r.ticket_id} lineId={r.line_id} rst={r.rst} back="/accounts/sauda-approval" />
+                  <SaudaApprovalButtons ticketId={r.ticket_id} lineId={r.line_id} rst={r.rst} direction={r.direction} {...choices} back="/accounts/sauda-approval" />
                 )}
               </td>
             </tr>
@@ -99,7 +113,7 @@ export default async function SaudaApprovalPage({ searchParams }: { searchParams
     <>
       <PageHeader
         title="Sauda approval"
-        description="Trucks weighed without a PO or SO, now assigned. Check the order, party and rate; the truck reaches QC only after you approve."
+        description="Trucks weighed without a PO or SO, now assigned. Check the order, party and rate. If it is wrong, change it here. QC goes on meanwhile; stock and the purchase slip are made after you approve."
         crumbs={[{ label: "Accounts", href: "/accounts" }]}
       />
       <AccountsNav active="sauda-approval" />

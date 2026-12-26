@@ -22,7 +22,11 @@ const opt = z
   .pipe(z.number().min(0).nullable());
 
 const Entry = z.object({
-  so_line_id: z.guid({ message: "Choose the sauda (SO number)" }),
+  // Empty = not known yet; it is assigned later and the entry waits for it.
+  so_line_id: z
+    .string()
+    .transform((v) => v || null)
+    .pipe(z.guid().nullable()),
   bags: z.coerce.number().int().min(1, "Enter the number of bags"),
   bag_weight_kg: z.coerce.number().min(0.01, "Enter the weight of one bag"),
   loading_weight_kg: z.coerce.number().min(0, "Enter the loading weight"),
@@ -59,9 +63,9 @@ export async function saveSalesQc(fd: FormData) {
 
   const supabase = await createClient();
   const { data: line } = await supabase.from("qc_outbound_lines").select("variety_id").eq("qc_id", id).order("line_no").limit(1).maybeSingle();
-  const { data: sauda } = await supabase.from("so_lines").select("variety_id").eq("id", e.so_line_id).maybeSingle();
-  const varietyId = sauda?.variety_id ?? line?.variety_id;
-  if (!varietyId) back(path, { error: "That sauda line has no variety" });
+  const { data: sauda } = e.so_line_id ? await supabase.from("so_lines").select("variety_id").eq("id", e.so_line_id).maybeSingle() : { data: null };
+  const varietyId = sauda?.variety_id ?? optStr(fd, "variety_id") ?? line?.variety_id;
+  if (!varietyId) back(path, { error: "Choose the sauda, or the variety being loaded" });
 
   const { error: hErr } = await supabase
     .from("qc_outbound")

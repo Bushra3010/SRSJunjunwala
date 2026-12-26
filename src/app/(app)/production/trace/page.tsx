@@ -28,7 +28,7 @@ export default async function TracePage({ searchParams }: { searchParams: Promis
   const unit = (b: Batch) => {
     const e = b.equipment_id ? m.equipmentById.get(b.equipment_id) : null;
     if (b.stage === "output") return m.gradeById.get(b.grade_id!)?.name;
-    if (b.stage === "receipt") return `RST ${b.source_snapshot?.rst} · ${b.source_snapshot?.vehicle_no}`;
+    if (b.stage === "receipt") return b.source_snapshot?.opening ? `Opening stock ${b.source_snapshot.lot_no}` : `RST ${b.source_snapshot?.rst} · ${b.source_snapshot?.vehicle_no}`;
     return e?.name;
   };
   const family = t ? [...t.batches.values()] : [];
@@ -96,7 +96,7 @@ export default async function TracePage({ searchParams }: { searchParams: Promis
                       </div>
                       <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-[12px]">
                         <dt className="text-muted">RST</dt>
-                        <dd className="font-bold text-ink">{s.rst} <span className="font-normal text-muted">({s.rst_cycle ?? "—"})</span></dd>
+                        <dd className="font-bold text-ink">{s.opening ? `Opening stock ${s.lot_no}` : <>{s.rst} <span className="font-normal text-muted">({s.rst_cycle ?? "—"})</span></>}</dd>
                         <dt className="text-muted">Vehicle</dt>
                         <dd className="font-bold text-ink">{s.vehicle_no}</dd>
                         <dt className="text-muted">Ticket / QC</dt>

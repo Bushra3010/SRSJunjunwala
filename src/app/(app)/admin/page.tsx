@@ -6,6 +6,7 @@ import { Building2, Handshake, LogIn, Plus, Search, ShieldCheck, Store, UserChec
 import { AppCard, Badge, Card, Empty, Flash, Note, PageHeader, Section, StatCard, Tabs, Toggle } from "@/components/ui";
 import { dateTime, num } from "@/lib/format";
 import { BulkUpload } from "./bulk-upload";
+import { OTHER_TYPE, riceTypes } from "@/lib/varieties";
 import { addMaster, createUser, resetPassword, toggleMaster, updatePermissions, updateSetting, updateUser, updateVariety } from "./actions";
 
 type SP = { tab?: string; error?: string; notice?: string; q?: string; role?: string; status?: string; edit?: string };
@@ -481,7 +482,7 @@ async function Masters({ supabase }: { supabase: Sb }) {
       <Card tone={C.gold} title="Bulk upload" className="mb-6">
         <BulkUpload />
       </Card>
-      <Section title="Varieties" description="Paddy and rice varieties used in QC, orders, stock and production. Bag weight, estimated yield and the standard paddy weight per soaking tank (tanks are not weighed) drive the calculations.">
+      <Section title="Varieties" description="Mark each one paddy or rice; for rice also give its type (e.g. Hybrid) and length. Orders then ask paddy or rice, the type, and the variety. Used in QC, orders, stock and production. Bag weight, estimated yield and the standard paddy weight per soaking tank (tanks are not weighed) drive the calculations.">
         <div className={grid}>
           {varieties?.map((v, i) => (
             <AppCard
@@ -489,11 +490,22 @@ async function Masters({ supabase }: { supabase: Sb }) {
               icon={Wheat}
               iconColor={rot(i)}
               title={v.name}
-              description={`Code ${v.code} · bag ${num(v.default_bag_weight_kg)} kg · yield ${num(v.est_yield_pct)}% · ${v.std_tank_kg ? `${num(Number(v.std_tank_kg) / 100)} q per tank` : "no standard tank weight yet"}`}
+              description={`${v.category === "rice" ? `Rice${v.variety_type ? ` · ${v.variety_type}` : ""}${v.rice_length ? ` · length ${v.rice_length}` : ""}` : v.category === "paddy" ? "Paddy" : "Not sorted: paddy or rice?"} · code ${v.code} · bag ${num(v.default_bag_weight_kg)} kg · yield ${num(v.est_yield_pct)}% · ${v.std_tank_kg ? `${num(Number(v.std_tank_kg) / 100)} q per tank` : "no standard tank weight yet"}`}
               footer={
                 <>
                   <form action={updateVariety} className="flex flex-wrap items-center gap-2">
                     <input type="hidden" name="id" value={v.id} />
+                    {"category" in v && (
+                      <>
+                        <select name="category" defaultValue={v.category ?? ""} className="input w-28" aria-label={`${v.name}: paddy or rice`}>
+                          <option value="">Not sorted</option>
+                          <option value="paddy">Paddy</option>
+                          <option value="rice">Rice</option>
+                        </select>
+                        <input name="variety_type" list="rice-types" defaultValue={v.variety_type ?? ""} placeholder="Type of rice" className="input w-32" aria-label={`${v.name} type of rice`} title="Type of rice (rice only)" />
+                        <input name="rice_length" defaultValue={v.rice_length ?? ""} placeholder="Length" className="input w-20" aria-label={`${v.name} length`} title="Length, e.g. 6.80 (rice only)" />
+                      </>
+                    )}
                     <input name="default_bag_weight_kg" defaultValue={v.default_bag_weight_kg} className="input w-20" aria-label={`${v.name} bag weight kg`} title="Bag weight (kg)" />
                     <input name="est_yield_pct" defaultValue={v.est_yield_pct} className="input w-20" aria-label={`${v.name} yield %`} title="Estimated yield %" />
                     <input name="std_tank_q" defaultValue={v.std_tank_kg ? Number(v.std_tank_kg) / 100 : ""} placeholder="q/tank" className="input w-24" aria-label={`${v.name} standard weight per tank in quintals`} title="Standard paddy weight per soaking tank (quintals)" />
@@ -506,6 +518,21 @@ async function Masters({ supabase }: { supabase: Sb }) {
           ))}
           <AddCard table="varieties" title="Add variety">
             <input name="name" placeholder="Variety name" className="input" required />
+            <div className="grid grid-cols-3 gap-2">
+              <select name="category" className="input" aria-label="Paddy or rice" defaultValue="paddy">
+                <option value="paddy">Paddy</option>
+                <option value="rice">Rice</option>
+              </select>
+              <input name="variety_type" list="rice-types" placeholder="Type of rice" className="input" title="Rice only, e.g. Hybrid" />
+              <input name="rice_length" placeholder="Length" className="input" title="Rice only, e.g. 6.80" />
+            </div>
+            <datalist id="rice-types">
+              {riceTypes(varieties ?? [])
+                .filter((t) => t !== OTHER_TYPE)
+                .map((t) => (
+                  <option key={t} value={t} />
+                ))}
+            </datalist>
             <div className="grid grid-cols-3 gap-2">
               <input name="code" placeholder="Code" className="input" />
               <input name="default_bag_weight_kg" placeholder="Bag kg" className="input" />

@@ -66,7 +66,7 @@ export default async function PurchaseQcPage({ searchParams }: { searchParams: P
       const { data: slip } = await supabase.from("purchase_slips").select("id, slip_no").eq("qc_id", qc.id).neq("status", "cancelled").maybeSingle();
       // The weighbridge operator chose the variety with the sauda; start the QC form on it.
       let saudaVariety: string | undefined;
-      if (editable && !line && t.po_line_id) {
+      if (editable && t.po_line_id) {
         const { data: s } = await supabase.rpc("weighbridge_open_saudas", { p_direction: "inbound" });
         saudaVariety = ((s ?? []) as { line_id: string; variety_id: string }[]).find((x) => x.line_id === t.po_line_id)?.variety_id;
       }
@@ -84,6 +84,7 @@ export default async function PurchaseQcPage({ searchParams }: { searchParams: P
             locations={locations.data ?? []}
             varieties={varieties.data ?? []}
             moisture={moisture}
+            saudaVariety={saudaVariety}
             initial={{
               location_id: qc.location_id ?? "",
               variety_id: line?.variety_id ?? saudaVariety ?? "",
@@ -150,7 +151,7 @@ export default async function PurchaseQcPage({ searchParams }: { searchParams: P
             </dl>
             {!weightsVisible && (
               <p className="mt-2 text-[13px] text-[#475569]">
-                Record the QC from the truck itself. The tare and net are weighed after unloading, and the QC head posts the entry then.
+                Record the QC from the truck itself. The tare and net are weighed after unloading, and the entry is posted once the sauda is approved.
               </p>
             )}
             <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1 border-t border-[#eef1f6] pt-3 text-[14px]">
@@ -160,8 +161,8 @@ export default async function PurchaseQcPage({ searchParams }: { searchParams: P
               <dd className="text-right font-bold">{broker?.name ?? "—"}</dd>
             </dl>
             {!party?.name && (
-              <p className="mt-2 rounded-xl bg-[#fdecec] p-3 text-[13px] font-semibold text-[#a11a1a]">
-                No party on this truck. The weighbridge operator sets it; the entry cannot be sent for posting without one.
+              <p className="mt-2 rounded-xl bg-[#f6f7fa] p-3 text-[13px] text-[#475569]">
+                No party on this truck yet. Carry on with the QC; the weighbridge and accounts add the party and sauda later.
               </p>
             )}
             {slip && (

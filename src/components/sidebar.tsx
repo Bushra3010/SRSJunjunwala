@@ -23,6 +23,7 @@ import {
   ReceiptText,
   PanelLeftClose,
   PanelLeftOpen,
+  Scale,
   Search,
   Settings,
   ShoppingCart,
@@ -43,11 +44,11 @@ const SECTIONS: { title: string; items: Item[] }[] = [
     items: [
       {
         key: "overview",
-        href: "/",
+        href: "/dashboard",
         label: "Dashboard",
         icon: LayoutDashboard,
         children: [
-          { key: "overview", href: "/", label: "Operations dashboard" },
+          { key: "overview", href: "/dashboard", label: "Operations dashboard" },
           { key: "admin", href: "/admin-panel", label: "Admin dashboard" },
         ],
       },
@@ -106,7 +107,16 @@ const SECTIONS: { title: string; items: Item[] }[] = [
   {
     title: "Plant",
     items: [
-      { key: "inventory", href: "/inventory", label: "Inventory", icon: Boxes },
+      {
+        key: "inventory",
+        href: "/inventory",
+        label: "Inventory",
+        icon: Boxes,
+        children: [
+          { key: "inventory", href: "/inventory", label: "Stock" },
+          { key: "inventory", href: "/inventory/opening", label: "Opening stock" },
+        ],
+      },
       {
         key: "processing",
         href: "/production",
@@ -131,6 +141,12 @@ const SECTIONS: { title: string; items: Item[] }[] = [
     title: "Settings",
     items: [{ key: "admin", href: "/admin", label: "Admin settings", icon: Settings }],
   },
+];
+
+/** The weighbridge computer: its dashboard is the weighing screen, the operations dashboard has its own entry. */
+const WEIGHING_HOME: Item[] = [
+  { key: "weighbridge", href: "/weighbridge/capture", label: "Dashboard", icon: Scale },
+  { key: "overview", href: "/dashboard", label: "Operations dashboard", icon: LayoutDashboard },
 ];
 
 const SHORTCUTS: { key: NavKey; href: string; label: string; dot: string }[] = [
@@ -199,7 +215,13 @@ export function AppShell({
       return !c;
     });
 
-  const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(href + "/"));
+  const weighingHome = access.role === "weighbridge_operator" && canOpen(access, "weighbridge");
+  const isActive = (href: string) =>
+    href === "/weighbridge" && weighingHome && pathname === "/weighbridge/capture"
+      ? false
+      : href === "/inventory"
+        ? pathname === href
+        : pathname === href || pathname.startsWith(href + "/");
   const searchTarget = canOpen(access, "weighbridge") ? "/weighbridge" : "/qc";
   const mini = collapsed && !mobileOpen;
 
@@ -227,7 +249,7 @@ export function AppShell({
 
       <nav className="flex-1 overflow-y-auto px-3 py-4" aria-label="Main">
         {SECTIONS.map((sec) => {
-          const items = sec.items.filter((i) => canOpen(access, i.key));
+          const items = sec.items.flatMap((i) => (i.key === "overview" && weighingHome ? WEIGHING_HOME : [i])).filter((i) => canOpen(access, i.key));
           if (!items.length) return null;
           return (
             <div key={sec.title} className="mb-4">

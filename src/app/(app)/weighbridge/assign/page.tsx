@@ -39,7 +39,7 @@ type Row = {
 /**
  * Weighbridge operator screen. Every truck the machine (or the capture form) brings in is
  * listed here; the operator picks the RST, the broker and the variety, then the PO, and submits.
- * QC follows.
+ * QC does not wait for it.
  */
 export default async function AssignSaudaPage({ searchParams }: { searchParams: Promise<{ t?: string; error?: string; notice?: string; all?: string }> }) {
   const sp = await searchParams;
@@ -69,7 +69,7 @@ export default async function AssignSaudaPage({ searchParams }: { searchParams: 
   // Purchase trucks wait for a PO, sales trucks for an SO.
   const hasSauda = (r: Row) => !!(r.po_line_id || r.so_line_id);
   const waiting = rows.filter((r) => !hasSauda(r));
-  // A sauda assigned here goes to the accountant before QC.
+  // A sauda assigned here goes to the accountant.
   const approvalOn = Number(approval?.value ?? 0) === 1;
   const unapproved = (r: Row) => approvalOn && hasSauda(r) && !r.sauda_approved_at;
   const awaitingApproval = rows.filter(unapproved);
@@ -91,7 +91,7 @@ export default async function AssignSaudaPage({ searchParams }: { searchParams: 
     <>
       <PageHeader
         title="Assign sauda"
-        description="Every truck the weighbridge sends in appears here. Pick the RST, say whether it is a purchase (PO) or a sale (SO), pick the sauda and submit. The accountant approves it, then QC follows."
+        description="Every truck the weighbridge sends in appears here. Pick the RST, say whether it is a purchase (PO) or a sale (SO), pick the sauda and submit. The accountant approves it."
         crumbs={[{ label: "Weighbridge", href: "/weighbridge" }]}
       />
       <Flash error={sp.error} notice={sp.notice} />
@@ -174,13 +174,13 @@ export default async function AssignSaudaPage({ searchParams }: { searchParams: 
               {unapproved(sel) && (
                 <div className="space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-[13px] text-amber-900">
                   <p>
-                    <b>Waiting for the accountant&apos;s approval.</b> QC can start after that. The sauda can still be changed below.
+                    <b>Waiting for the accountant&apos;s approval.</b> The sauda can still be changed below.
                   </p>
-                  {canApprove && <SaudaApprovalButtons ticketId={sel.id} lineId={(sel.po_line_id ?? sel.so_line_id)!} rst={sel.rst} back="/weighbridge/assign" />}
+                  {canApprove && <SaudaApprovalButtons key={sel.id} ticketId={sel.id} lineId={(sel.po_line_id ?? sel.so_line_id)!} rst={sel.rst} direction={sel.direction} poLines={lines} soLines={soLines} back="/weighbridge/assign" />}
                 </div>
               )}
               {approvalOn && hasSauda(sel) && !!sel.sauda_approved_at && !canChangeApproved ? (
-                <p className="rounded-lg bg-canvas p-3 text-[13px] text-muted">This sauda is approved. To change it, ask the accountant to send it back (Accounts → Sauda approval).</p>
+                <p className="rounded-lg bg-canvas p-3 text-[13px] text-muted">This sauda is approved. Only the accountant can change it (Accounts → Sauda approval).</p>
               ) : (
               <AssignForm
                 key={sel.id}

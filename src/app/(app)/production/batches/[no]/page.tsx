@@ -97,7 +97,8 @@ export default async function BatchPage({ params, searchParams }: { params: Prom
             {b.remarks && <Field label="Remarks">{b.remarks}</Field>}
             {b.cancel_reason && <Field label="Cancelled">{`${dateTime(b.cancelled_at)} — ${b.cancel_reason}`}</Field>}
           </dl>
-          {snap && (
+          {snap?.opening && <p className="border-t border-line p-5 text-[13px] text-ink">From opening stock <b>{snap.lot_no}</b> · {snap.variety}</p>}
+          {snap && !snap.opening && (
             <div className="border-t border-line p-5">
               <h3 className="mb-3 text-[13px] font-bold text-ink">Original truck (frozen at receipt)</h3>
               <dl className="grid gap-4 sm:grid-cols-3">

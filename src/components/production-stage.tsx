@@ -109,7 +109,7 @@ export async function StageScreen({ stage, sp }: { stage: Stage; sp: StageSP }) 
     const e = b.equipment_id ? m.equipmentById.get(b.equipment_id) : null;
     const v = b.variety_id ? m.varietyById.get(b.variety_id)?.name : "Mixed";
     const snap = b.source_snapshot;
-    return [e?.name, v, snap ? `RST ${snap.rst} · ${snap.vehicle_no}` : null].filter(Boolean).join(" · ") + " · ";
+    return [e?.name, v, snap ? (snap.opening ? `Opening stock ${snap.lot_no}` : `RST ${snap.rst} · ${snap.vehicle_no}`) : null].filter(Boolean).join(" · ") + " · ";
   };
 
   // Steaming: soaking batches grouped by tank pair.
@@ -192,7 +192,7 @@ export async function StageScreen({ stage, sp }: { stage: Stage; sp: StageSP }) 
               available={s?.available}
               sub={
                 e.capacity_max_kg
-                    ? `${e.variety_id ? `Only ${m.varietyById.get(e.variety_id)?.name ?? "its variety"} · ` : ""}${q(e.capacity_min_kg, 0)}–${q(e.capacity_max_kg, 0)} · ${e.expected_hours_min}${e.expected_hours_max !== e.expected_hours_min ? `–${e.expected_hours_max}` : ""} h`
+                    ? `${q(e.capacity_min_kg, 0)}–${q(e.capacity_max_kg, 0)} · ${e.expected_hours_min}${e.expected_hours_max !== e.expected_hours_min ? `–${e.expected_hours_max}` : ""} h`
                     : undefined
               }
             >

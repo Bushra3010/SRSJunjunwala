@@ -58,7 +58,7 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
   const weekAgo = new Date(Date.now() - 7 * 864e5).toISOString();
   const { data: weekRaw } = await supabase.from("stock_movements").select("movement_type, qty_kg").gte("created_at", weekAgo);
   const week = (weekRaw ?? []) as { movement_type: string; qty_kg: number }[];
-  const weekIn = week.filter((m) => Number(m.qty_kg) > 0 && m.movement_type !== "reversal").reduce((a, m) => a + Number(m.qty_kg), 0);
+  const weekIn = week.filter((m) => Number(m.qty_kg) > 0 && !["reversal", "adjustment"].includes(m.movement_type)).reduce((a, m) => a + Number(m.qty_kg), 0);
   const weekOut = -week.filter((m) => m.movement_type === "sales_issue").reduce((a, m) => a + Number(m.qty_kg), 0);
   const totalDemand = [...demand.values()].reduce((a, v) => a + v, 0);
   const countType = (...t: string[]) => week.filter((m) => t.includes(m.movement_type)).length;
@@ -72,7 +72,7 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
 
   return (
     <>
-      <PageHeader title="Inventory" crumbs={[{ label: "Plant" }]} description="Stock by variety, location and lot. Confirmed stock comes only from posted transactions; estimates are shown separately." />
+      <PageHeader title="Inventory" crumbs={[{ label: "Plant" }]} actions={<Link href="/inventory/opening" className="btn-primary">Opening stock</Link>} description="Stock by variety, location and lot. Confirmed stock comes only from posted transactions; estimates are shown separately." />
 
       <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard vivid icon={Boxes} color="#1f6b32" label="Confirmed stock on hand" value={wt(totalOnHand)} />
@@ -165,7 +165,7 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
       <div className="grid gap-6 xl:grid-cols-[1fr_420px]">
         <Card vivid tone="#3e6fc0" title="Stock by variety, location and lot">
           {balances.length === 0 ? (
-            <Empty>No stock yet. Stock appears when inbound QC is posted.</Empty>
+            <Empty>No stock yet. Enter what you already have under Opening stock; after that it comes from posted QC.</Empty>
           ) : (
             <div className="overflow-x-auto">
               <table className="table">
@@ -264,7 +264,7 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
                   <tr key={m.id}>
                     <td className="text-xs whitespace-nowrap text-slate-500">{dateTime(m.created_at)}</td>
                     <td>
-                      <Badge tone={m.movement_type === "reversal" ? "red" : Number(m.qty_kg) > 0 ? "green" : "blue"}>{TYPE_LABEL[m.movement_type] ?? m.movement_type}</Badge>
+                      <Badge tone={m.movement_type === "reversal" ? "red" : Number(m.qty_kg) > 0 ? "green" : "blue"}>{m.reference_type === "opening_stock" ? (m.movement_type === "reversal" ? "Opening stock cancelled" : "Opening stock") : (TYPE_LABEL[m.movement_type] ?? m.movement_type)}</Badge>
                     </td>
                     <td>{vName(m.variety_id)}</td>
                     <td>{lName(m.location_id)}</td>

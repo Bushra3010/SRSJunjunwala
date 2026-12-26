@@ -90,8 +90,21 @@ Needs `supabase/apply_2026-12-25.sql` (run once in the SQL Editor); until then t
   Accounts → Sauda approval before QC. Setting `sauda_needs_approval` (0 = off).
 - **Running weight:** the side menu keeps the scale's port open on every screen (`src/lib/scale-connection.ts`), so the old weighbridge
   software can use the port only after Disconnect.
-- **Varieties apart:** length and rice % per variety, and a variety per soaking tank, on Production → Recovery standards. Rice tanks, packing and
+- **Varieties apart:** length and rice % per variety on Production → Recovery standards. Rice tanks, packing and
   recovery per variety on Production → Rice tanks & packing. Setting `keep_varieties_apart` (0 = varieties may share a dryer).
+
+## Changes of 26 Dec 2026
+
+Needs `supabase/apply_2026-12-26.sql` (after the 25 Dec file), run before the new version is deployed.
+
+- **Rice length:** soaking tanks have no variety of their own. The foreman sets the grader's length on `/mill`; outputs, stock, standards and
+  recovery follow it. A rice tank takes one length at a time and changes by itself once it is empty.
+- **Opening stock:** Inventory → Opening stock (admin, management). Paddy goes to soaking like unloaded paddy, rice can be sold or packed.
+- **QC before the sauda:** a weighed truck is in QC at once; the entry posts after the sauda is approved. Setting `qc_waits_for_sauda` (1 = the old way).
+  The accountant changes a wrong sauda at approval; there is no "send back".
+- **Weighing screen:** F3 opens a truck for its second weight with its data filled in; broker first, then his POs. It is the home page of the
+  weighbridge login; the operations dashboard is `/dashboard`. What the slip prints: Weighbridge → Slip format.
+- **Varieties:** paddy / rice and the type of rice, in Admin → Masters; orders ask for them in that order.
 
 ## Weighbridge machine push API
 

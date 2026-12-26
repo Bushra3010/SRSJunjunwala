@@ -5,10 +5,11 @@ import { Plus, Trash2 } from "lucide-react";
 import type { Option, Variety } from "@/lib/types";
 import { NEW_PARTY } from "@/lib/new-party";
 import type { SoPrefill } from "@/lib/so-paste";
+import { VarietyPicker, type VarietyPick } from "@/components/variety-picker";
 
 // Quantity is typed in quintals; the server still receives kilograms.
 // A purchase line may be booked as vehicles ("3 trali @2200"): type x count x estimated q each.
-type Line = { id?: string; variety_id: string; ordered_q: string; rate_per_qtl: string; by: "weight" | "vehicle"; vehicle_type: string; vehicle_count: string; q_per_vehicle: string };
+type Line = VarietyPick & { id?: string; ordered_q: string; rate_per_qtl: string; by: "weight" | "vehicle"; vehicle_type: string; vehicle_count: string; q_per_vehicle: string };
 export const VEHICLES = [
   { key: "pickup", label: "Pickup", range: "50-60 q" },
   { key: "trali", label: "Trali", range: "80-100 q" },
@@ -178,14 +179,7 @@ export function OrderForm({
                 <tr key={i}>
                   <td className="text-slate-500">{i + 1}</td>
                   <td>
-                    <select className="input" aria-label={`Variety line ${i + 1}`} value={l.variety_id} onChange={(e) => update(i, { variety_id: e.target.value })} required>
-                      <option value="">Select</option>
-                      {varieties.map((v) => (
-                        <option key={v.id} value={v.id}>
-                          {v.name}
-                        </option>
-                      ))}
-                    </select>
+                    <VarietyPicker varieties={varieties} value={l} defaultCategory={kind === "purchase" ? "paddy" : "rice"} label={`line ${i + 1}`} onChange={(v) => update(i, v)} />
                   </td>
                   <td className="min-w-[14rem]">
                     {kind === "purchase" && (

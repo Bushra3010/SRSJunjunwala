@@ -216,7 +216,7 @@ export async function buildReport(key: ReportKey, from: string, to: string): Pro
         const outs = ks.filter((k) => k.stage === "output");
         const s = r.source_snapshot ?? {};
         rows.push([
-          r.batch_no, s.rst as number, String(s.rst_cycle ?? ""), String(s.vehicle_no ?? ""), String(s.supplier ?? ""), String(s.variety ?? ""), istTime(String(s.weighed_at ?? "")),
+          r.batch_no, s.opening ? `Opening ${s.lot_no}` : (s.rst as number), String(s.rst_cycle ?? ""), String(s.vehicle_no ?? ""), String(s.supplier ?? ""), String(s.variety ?? ""), s.weighed_at ? istTime(String(s.weighed_at)) : "",
           qtl(r.output_kg), tanks, dryers,
           ks.filter((k) => k.stage === "milling").map((k) => k.batch_no).join(" "),
           qtl(sum(outs, (b) => b.output_kg)),

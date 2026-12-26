@@ -33,7 +33,7 @@ function Submit({ disabled, sale }: { disabled: boolean; sale: boolean }) {
 }
 
 /**
- * Broker -> variety -> the open POs of that broker for that variety -> tick one or more.
+ * Broker -> the open POs of that broker (a variety narrows them) -> tick one or more.
  * The POs are filled in the order ticked: each takes what it has left, the last takes the rest.
  */
 export function AssignForm({
@@ -75,13 +75,15 @@ export function AssignForm({
 
   const matches = useMemo(
     () =>
-      broker && variety
-        ? lines.filter((l) => l.variety_id === variety && (broker === "none" ? l.broker_id == null : l.broker_id === broker))
+      broker
+        ? lines.filter((l) => (!variety || l.variety_id === variety) && (broker === "none" ? l.broker_id == null : l.broker_id === broker))
         : [],
     [lines, broker, variety],
   );
   const chosen = picked.map((id) => matches.find((l) => l.line_id === id)).filter((l): l is SaudaLine => !!l);
   const first = chosen[0];
+  // One truck is one variety as well.
+  const otherVariety = first && chosen.some((l) => l.variety_id !== first.variety_id);
   // One truck is one party: the first PO with a party decides it.
   const poParty = chosen.find((l) => l.party)?.party ?? null;
   const otherParty = poParty ? chosen.find((l) => l.party && l.party !== poParty) : undefined;
@@ -223,7 +225,7 @@ export function AssignForm({
           </select>
         </label>
         <label className="label">
-          4. Variety
+          4. Variety <span className="font-normal text-muted">(optional)</span>
           <select
             className="input mt-1 min-h-11"
             value={variety}
@@ -232,7 +234,7 @@ export function AssignForm({
               reset();
             }}
           >
-            <option value="">Choose…</option>
+            <option value="">All varieties</option>
             {varieties.map((v) => (
               <option key={v.id} value={v.id}>
                 {v.name}
@@ -244,11 +246,11 @@ export function AssignForm({
 
       <fieldset>
         <legend className="label">5. Purchase order (sauda)</legend>
-        {!broker || !variety ? (
-          <p className="rounded-lg bg-canvas p-3 text-[13px] text-muted">Choose the broker and the variety to see their open POs.</p>
+        {!broker ? (
+          <p className="rounded-lg bg-canvas p-3 text-[13px] text-muted">Choose the broker to see their open POs.</p>
         ) : matches.length === 0 ? (
           <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[13px] text-amber-900">
-            No open PO {broker === "none" ? "without a broker" : "of this broker"} for this variety. Ask commercial to make the PO, then come back.
+            No open PO {broker === "none" ? "without a broker" : "of this broker"}{variety ? " for this variety" : ""}. Ask commercial to make the PO, then come back.
           </p>
         ) : (
           <div className="space-y-2">
@@ -308,6 +310,7 @@ export function AssignForm({
                 </p>
               </div>
             )}
+            {otherVariety && <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-[13px] text-red-800">These POs are for different varieties. One truck is one variety: untick one of them.</p>}
             {otherParty && (
               <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-[13px] text-red-800">
                 {otherParty.order_no} belongs to {otherParty.party}, not {poParty}. One truck is one party: untick one of them.
@@ -354,7 +357,7 @@ export function AssignForm({
       </>
       )}
 
-      <Submit sale={kind === "so"} disabled={kind === "so" ? !so : !first || !!otherParty} />
+      <Submit sale={kind === "so"} disabled={kind === "so" ? !so : !first || !!otherParty || otherVariety} />
     </form>
   );
 }

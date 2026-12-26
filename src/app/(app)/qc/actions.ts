@@ -210,6 +210,6 @@ export async function qcAction(fd: FormData) {
   const { error } = await supabase.rpc(rpc, args);
   if (error) back(path, { error });
   revalidatePath("/qc");
-  revalidatePath("/");
+  revalidatePath("/dashboard");
   back(path, { notice });
 }

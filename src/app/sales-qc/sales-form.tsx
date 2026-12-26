@@ -17,6 +17,7 @@ type Opt = { id: string; name: string };
 
 export type SalesInitial = {
   so_line_id: string;
+  variety_id: string;
   location_id: string;
   driver_name: string;
   driver_phone: string;
@@ -66,6 +67,7 @@ export function SalesForm({
   initial,
   saudas,
   locations,
+  varieties,
   ticketNetKg,
   action,
 }: {
@@ -73,6 +75,7 @@ export function SalesForm({
   initial: SalesInitial;
   saudas: Sauda[];
   locations: Opt[];
+  varieties: Opt[];
   ticketNetKg: number | null;
   action: (fd: FormData) => Promise<void>;
 }) {
@@ -92,9 +95,9 @@ export function SalesForm({
       <Section n="01" title="Sauda (sales order)">
         <div className="space-y-3 rounded-2xl bg-white p-4 shadow-sm">
           <label className="block text-[13px] font-bold">
-            SO number *
+            SO number
             <select name="so_line_id" className={`${big} mt-1`} value={f.so_line_id} onChange={(e) => set({ so_line_id: e.target.value })}>
-              <option value="">Choose the sauda</option>
+              <option value="">Not known yet</option>
               {saudas.map((s) => (
                 <option key={s.so_line_id} value={s.so_line_id}>
                   {s.label}
@@ -118,7 +121,20 @@ export function SalesForm({
               )}
             </dl>
           ) : (
-            <p className="text-[13px] text-[#475569]">The party, broker and variety come from the sauda.</p>
+            <>
+              <label className="block text-[13px] font-bold">
+                Variety being loaded *
+                <select name="variety_id" className={`${big} mt-1`} value={f.variety_id} onChange={(e) => set({ variety_id: e.target.value })}>
+                  <option value="">Choose variety</option>
+                  {varieties.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="text-[13px] text-[#475569]">The SO can be assigned later. The entry is posted after the accountant approves it.</p>
+            </>
           )}
         </div>
       </Section>
@@ -249,7 +265,7 @@ export function SalesForm({
           <dt className="text-[#b9c6dc]">Party</dt>
           <dd className="text-right font-bold">{sauda?.customer ?? "—"}</dd>
           <dt className="text-[#b9c6dc]">Variety</dt>
-          <dd className="text-right font-bold">{sauda?.variety ?? "—"}</dd>
+          <dd className="text-right font-bold">{sauda?.variety ?? varieties.find((v) => v.id === f.variety_id)?.name ?? "—"}</dd>
           <dt className="text-[#b9c6dc]">Bags</dt>
           <dd className="text-right font-bold tabular-nums">{f.bags || "—"}</dd>
           <dt className="text-[#b9c6dc]">Loading weight</dt>

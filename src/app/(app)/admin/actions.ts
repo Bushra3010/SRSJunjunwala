@@ -6,7 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getSession, getPlantId } from "@/lib/auth";
 import { NAV_KEYS, ROLES, rolesOf, type Role } from "@/lib/roles";
 import { back, optNum, optStr, str } from "@/lib/actions";
-import { BULK_SPECS, cleanPhone, codeFrom, locationKind, nameKey, parseBulk, partyKind, type BulkKind } from "@/lib/bulk-masters";
+import { BULK_SPECS, cleanName, cleanPhone, codeFrom, locationKind, nameKey, parseBulk, partyKind, varietyCategory, type BulkKind } from "@/lib/bulk-masters";
 
 async function requireAdmin(path: string) {
   const s = await getSession();
@@ -117,6 +117,16 @@ export async function createUser(fd: FormData) {
   back(`/admin?tab=users&edit=${userId}`, { notice: `User ${email} created. Share the temporary password privately.` });
 }
 
+/** Paddy / rice, type and length. Only what is filled in is sent when adding, so the form works before the columns exist. */
+function varietyGroup(fd: FormData, clear = false) {
+  const cat = str(fd, "category");
+  const category = cat === "paddy" || cat === "rice" ? cat : null;
+  const type = category === "rice" ? optStr(fd, "variety_type") : null;
+  const length = category === "rice" ? optStr(fd, "rice_length") : null;
+  if (clear) return fd.has("category") ? { category, variety_type: type, ...(category === "rice" ? { rice_length: length } : {}) } : {};
+  return { ...(category ? { category } : {}), ...(type ? { variety_type: type } : {}), ...(length ? { rice_length: length } : {}) };
+}
+
 const MASTER_TABLES = ["varieties", "parties", "brokers", "locations"] as const;
 
 export async function addMaster(fd: FormData) {
@@ -132,7 +142,7 @@ export async function addMaster(fd: FormData) {
       const bag = optNum(fd, "default_bag_weight_kg");
       const yieldPct = optNum(fd, "est_yield_pct");
       if (Number.isNaN(bag) || Number.isNaN(yieldPct)) back(path, { error: "Bag weight and yield must be numbers" });
-      row = { name, code: str(fd, "code") || name.replace(/\s+/g, "").toUpperCase(), default_bag_weight_kg: bag ?? 50, est_yield_pct: yieldPct ?? 65 };
+      row = { name, code: str(fd, "code") || name.replace(/\s+/g, "").toUpperCase(), default_bag_weight_kg: bag ?? 50, est_yield_pct: yieldPct ?? 65, ...varietyGroup(fd) };
       break;
     }
     case "parties":
@@ -173,7 +183,7 @@ export async function updateVariety(fd: FormData) {
   const supabase = await createClient();
   const { error } = await supabase
     .from("varieties")
-    .update({ default_bag_weight_kg: bag, est_yield_pct: yieldPct, std_tank_kg: stdQ === null ? null : Math.round(stdQ * 100 * 100) / 100 })
+    .update({ default_bag_weight_kg: bag, est_yield_pct: yieldPct, std_tank_kg: stdQ === null ? null : Math.round(stdQ * 100 * 100) / 100, ...varietyGroup(fd, true) })
     .eq("id", str(fd, "id"));
   if (error) back(path, { error });
   revalidatePath("/admin");
@@ -224,6 +234,7 @@ export async function bulkUploadMasters(_prev: BulkResult | null, fd: FormData):
   const skipped: NonNullable<BulkResult["skipped"]> = [];
   const inserts: Record<string, unknown>[] = [];
   let updated = 0;
+  const grouped = kind === "varieties" && rows.some((r) => r.values.category || r.values.type || r.values.length);
   for (const r of rows) {
     const v = r.values;
     if (r.error) {
@@ -238,6 +249,12 @@ export async function bulkUploadMasters(_prev: BulkResult | null, fd: FormData):
       if ((kind === "parties" || kind === "brokers") && phone && !old.phone) patch.phone = phone;
       if (kind === "parties" && v.gstin && !old.gstin) patch.gstin = v.gstin.toUpperCase();
       if (kind === "brokers" && v.commission && !Number(old.commission_per_qtl)) patch.commission_per_qtl = Number(v.commission);
+      if (kind === "varieties" && "category" in old) {
+        const cat = varietyCategory(v.category);
+        if (cat && !old.category) patch.category = cat;
+        if (v.type && !old.variety_type && (cat ?? old.category) === "rice") patch.variety_type = cleanName(v.type);
+        if (v.length && !old.rice_length) patch.rice_length = v.length.trim();
+      }
       if (Object.keys(patch).length) {
         const { error } = await supabase.from(kind).update(patch).eq("id", old.id as string);
         if (error) skipped.push({ line: r.line, name: v.name, reason: error.message });
@@ -258,6 +275,8 @@ export async function bulkUploadMasters(_prev: BulkResult | null, fd: FormData):
           code: uniqueCode(v.code || codeFrom(v.name, "")),
           default_bag_weight_kg: v.bag ? Number(v.bag) : 50,
           est_yield_pct: v.yield ? Number(v.yield) : 65,
+          // Every row carries the same keys, or none does: the rows of one insert must match.
+          ...(grouped ? { category: varietyCategory(v.category), variety_type: varietyCategory(v.category) === "rice" ? cleanName(v.type ?? "") || null : null, rice_length: v.length?.trim() || null } : {}),
         });
         break;
       case "locations":

@@ -1,3 +1,4 @@
+import type { SortableVariety } from "@/lib/varieties";
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
 
@@ -64,9 +65,16 @@ export type Equipment = {
   capacity_max_kg: number | null;
   expected_hours_min: number | null;
   expected_hours_max: number | null;
-  /** Soaking tank assigned to this variety; empty = any. */
-  variety_id?: string | null;
 };
+
+export type VarietyRow = SortableVariety & { code: string; std_tank_kg: number | null; active?: boolean; rice_length?: string | null };
+
+/** Lengths the grader can be set to: the rice varieties in use (all in use until any is marked rice). */
+export function riceLengths(m: { varietyById: Map<string, VarietyRow> }): VarietyRow[] {
+  const used = [...m.varietyById.values()].filter((v) => v.active !== false).sort((a, b) => a.name.localeCompare(b.name));
+  const rice = used.filter((v) => v.category === "rice");
+  return rice.length ? rice : used;
+}
 
 export type TimelineEvent = {
   event_id: number;
@@ -140,7 +148,7 @@ export async function loadMasters() {
   const [eq, grades, varieties, profiles] = await Promise.all([
     supabase.from("production_equipment").select("*").eq("active", true).order("kind").order("number"),
     supabase.from("rice_grades").select("id, code, name, reference_pct, sort_order, kind").eq("active", true).order("sort_order"),
-    supabase.from("varieties").select("id, code, name, std_tank_kg"),
+    supabase.from("varieties").select("*"),
     supabase.from("profiles").select("id, full_name, email"),
   ]);
   const equipment = (eq.data ?? []) as Equipment[];
@@ -150,7 +158,7 @@ export async function loadMasters() {
     equipmentById: new Map(equipment.map((e) => [e.id, e])),
     grades: (grades.data ?? []) as { id: string; code: string; name: string; reference_pct: number | null; sort_order: number; kind: "rice" | "by_product" }[],
     gradeById: new Map((grades.data ?? []).map((g) => [g.id, g])),
-    varietyById: new Map((varieties.data ?? []).map((v) => [v.id, v])),
+    varietyById: new Map(((varieties.data ?? []) as VarietyRow[]).map((v) => [v.id, v])),
     userName: (id: string | null | undefined) => {
       if (!id) return "—";
       const p = (profiles.data ?? []).find((x) => x.id === id);

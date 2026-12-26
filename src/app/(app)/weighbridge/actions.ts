@@ -9,6 +9,7 @@ import { supabaseEnv } from "@/lib/supabase/env";
 import { getPlantId, getSession, hasRole } from "@/lib/auth";
 import { TICKET_CAPTURERS } from "@/lib/roles";
 import { back, optNum, optStr, str } from "@/lib/actions";
+import { SLIP_PARTS } from "@/lib/slip-parts";
 import { KEY_PREFIX, hashKey } from "@/lib/weighbridge-api";
 
 /**
@@ -100,12 +101,12 @@ export async function captureTicket(fd: FormData) {
     if (sErr) redirect(`/weighbridge/assign?t=${data.id}&error=${encodeURIComponent(`Ticket ${data.pid} saved, but the sauda was not: ${sErr.message}`)}`);
   }
   revalidatePath("/weighbridge");
-  revalidatePath("/");
+  revalidatePath("/dashboard");
   const notice =
     data.status === "awaiting_qc"
       ? line
-        ? `RST ${rst} saved. It goes to QC next.`
-        : `RST ${rst} saved without a PO or SO. It waits in Assign sauda.`
+        ? `RST ${rst} saved. It is in the QC list.`
+        : `RST ${rst} saved without a PO or SO. It is in the QC list, and waits in Assign sauda.`
       : `Ticket ${data.pid} saved as ${data.status}: ${data.exception_reason}`;
   // "Save + print slip": straight to the weighment slip, print dialog open.
   if (str(fd, "after") === "print") redirect(`/weighbridge/slip/${data.id}?print=1&notice=${encodeURIComponent(notice)}`);
@@ -114,14 +115,33 @@ export async function captureTicket(fd: FormData) {
 
 export async function completeWeighing(fd: FormData) {
   const id = str(fd, "id");
+  // From the weighing screen (truck recalled with F3), or from the ticket panel of the register.
+  const recalled = str(fd, "from") === "capture";
   const gross = optNum(fd, "gross_kg");
   const tare = optNum(fd, "tare_kg");
-  const path = `/weighbridge?id=${id}`;
+  const path = recalled ? `/weighbridge/capture?t=${id}` : `/weighbridge?id=${id}`;
   if (Number.isNaN(gross) || Number.isNaN(tare) || (gross === null && tare === null)) back(path, { error: "Enter the missing weight" });
   const supabase = await createClient();
+  if (recalled && (gross === null || tare === null)) back(path, { error: "Take the second weight first" });
   const { error } = await supabase.rpc("complete_weighing", { p_ticket: id, p_gross: gross, p_tare: tare });
   if (error) back(path, { error });
-  revalidatePath("/weighbridge");
+  // PO / SO, party or broker that has become known since the first weight.
+  if (recalled && str(fd, "direction")) {
+    const line = optStr(fd, "sauda_line_id");
+    const party = optStr(fd, "party_id");
+    const broker = optStr(fd, "broker_id");
+    const sale = str(fd, "direction") === "outbound";
+    const { error: sErr } = sale
+      ? line
+        ? await supabase.rpc("set_ticket_sale", { p_ticket: id, p_so_line: line })
+        : { error: null }
+      : line || party || broker
+        ? await supabase.rpc("set_ticket_parties", { p_ticket: id, p_party: party, p_broker: broker, p_po_line: line })
+        : { error: null };
+    if (sErr) redirect(`/weighbridge/assign?t=${id}&error=${encodeURIComponent(`The weight is saved, but the party or sauda was not: ${sErr.message}`)}`);
+  }
+  revalidatePath("/weighbridge", "layout");
+  if (recalled && str(fd, "after") !== "print") back("/weighbridge/capture", { notice: `RST ${str(fd, "rst")} completed.` });
   // "Save + Ticket": straight to the weighment slip, print dialog open.
   redirect(`/weighbridge/slip/${id}?print=1`);
 }
@@ -189,7 +209,7 @@ async function nextStep(supabase: Awaited<ReturnType<typeof createClient>>, tick
     supabase.from("weighbridge_tickets").select("*").eq("id", ticket).maybeSingle(),
     supabase.from("calc_settings").select("value").eq("key", "sauda_needs_approval").maybeSingle(),
   ]);
-  return Number(s?.value ?? 0) === 1 && !t?.sauda_approved_at ? "It waits for the accountant's approval." : `It goes to ${qc} next.`;
+  return Number(s?.value ?? 0) === 1 && !t?.sauda_approved_at ? "It waits for the accountant's approval." : `It is on the ${qc} list.`;
 }
 
 /** Weighbridge operator screen: put the truck on a sauda (PO). Broker optional = no brokerage. */
@@ -232,4 +252,21 @@ export async function assignSauda(fd: FormData) {
   back("/weighbridge/assign", {
     notice: `RST ${str(fd, "rst")} is on ${str(fd, "po_no")}${partyName ? ` · party ${partyName}` : ""}. ${await nextStep(supabase, ticket, "QC")}`,
   });
+}
+
+/** What the weighment slip prints. */
+export async function saveSlipFormat(fd: FormData) {
+  const path = "/weighbridge/slip-format";
+  let raw: Record<string, unknown> = {};
+  try {
+    raw = JSON.parse(str(fd, "parts")) as Record<string, unknown>;
+  } catch {
+    back(path, { error: "The format could not be read. Try again." });
+  }
+  const parts = Object.fromEntries(SLIP_PARTS.map((p) => [p.key, raw[p.key] === true]));
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("save_weighment_slip_format", { p_parts: parts });
+  if (error) back(path, { error });
+  revalidatePath("/weighbridge", "layout");
+  back(path, { notice: "Slip format saved. Every slip prints like this now." });
 }

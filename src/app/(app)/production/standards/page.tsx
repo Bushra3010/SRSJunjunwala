@@ -3,7 +3,7 @@ import { ProductionNav } from "@/components/production";
 import { hasRole, requireModule } from "@/lib/auth";
 import { PRODUCTION_APPROVERS } from "@/lib/roles";
 import { dateTime } from "@/lib/format";
-import { addOutputType, assignTankVariety, saveStandards, saveVarietyRecovery, toggleOutputType } from "../actions";
+import { addOutputType, saveStandards, saveVarietyRecovery, toggleOutputType } from "../actions";
 
 export const metadata = { title: "Recovery standards · Production" };
 
@@ -19,8 +19,6 @@ export default async function StandardsPage({ searchParams }: { searchParams: Pr
     supabase.from("rice_grades").select("id, code, name, kind, reference_pct, sort_order, active").order("sort_order"),
   ]);
   const vs = (varieties ?? []) as { id: string; code: string; name: string; est_yield_pct: number | null; rice_length?: string | null }[];
-  const { data: tankRows } = await supabase.from("production_equipment").select("*").eq("kind", "soaking_tank").eq("active", true).order("number");
-  const tanks = (tankRows ?? []) as { id: string; name: string; variety_id?: string | null }[];
   const variety = vs.find((v) => v.id === sp.variety) ?? vs[0];
   const { data: stds } = variety
     ? await supabase.from("variety_output_standards").select("grade_id, std_pct, min_pct, max_pct, updated_at").eq("variety_id", variety.id)
@@ -37,7 +35,7 @@ export default async function StandardsPage({ searchParams }: { searchParams: Pr
     <>
       <PageHeader
         title="Recovery standards"
-        description="Expected output from 100 q of paddy, per variety: each rice grade and by-product, with the range it should stay within. Final outputs are compared against these. Change them whenever your standards change."
+        description="Expected output from 100 q of paddy, per rice length (or paddy variety): each rice grade and by-product, with the range it should stay within. Final outputs are compared against these. Change them whenever your standards change."
         crumbs={[{ label: "Production", href: "/production" }]}
       />
       <ProductionNav active="standards" />
@@ -132,33 +130,6 @@ export default async function StandardsPage({ searchParams }: { searchParams: Pr
             </form>
           </Card>
         </>
-      )}
-
-      {vs.length > 0 && tanks.length > 0 && (
-        <Card title="Soaking tanks by variety" className="mb-6">
-          <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3">
-            {tanks.map((t) => (
-              <form key={`${t.id}-${t.variety_id ?? ""}`} action={assignTankVariety} className="flex items-end gap-2">
-                <input type="hidden" name="tank_id" value={t.id} />
-                <input type="hidden" name="tank_name" value={t.name} />
-                <input type="hidden" name="back" value={here} />
-                <label className="label block min-w-0 flex-1">
-                  {t.name}
-                  <select name="variety_id" className="input mt-1" defaultValue={t.variety_id ?? ""} disabled={!canEdit}>
-                    <option value="">Any variety</option>
-                    {vs.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {canEdit && <button className="btn-secondary">Save</button>}
-              </form>
-            ))}
-          </div>
-          <p className="border-t border-line px-5 py-3 text-[12px] text-muted">A tank with a variety takes only that variety. Rice tanks for packing are on Rice tanks &amp; packing.</p>
-        </Card>
       )}
 
       <div className="grid gap-6 xl:grid-cols-2">

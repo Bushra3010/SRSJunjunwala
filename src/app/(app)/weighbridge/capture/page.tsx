@@ -12,18 +12,18 @@ import { dateTime } from "@/lib/format";
 import { WeighHero } from "@/components/weigh-hero";
 import { ManualUnlock } from "@/components/manual-unlock";
 import { VehicleCharges } from "@/components/vehicle-charges";
-import { captureTicket, verifyAdminPassword } from "../actions";
+import { captureTicket, completeWeighing, verifyAdminPassword } from "../actions";
 
-export default async function CaptureTicketPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
+export default async function CaptureTicketPage({ searchParams }: { searchParams: Promise<{ t?: string; error?: string; notice?: string; denied?: string }> }) {
   const { supabase, profile } = await requireModule("weighbridge");
   if (!hasRole(profile, TICKET_CAPTURERS)) redirect("/weighbridge");
-  const { error } = await searchParams;
+  const { t: recallId, error, notice, denied } = await searchParams;
   // Weights come from the weighbridge; typing one needs an administrator's password (ManualUnlock).
   const locked = true;
 
   // Open saudas come through weighbridge_open_saudas(): the operator cannot read the orders
   // themselves (they carry rates), only what he needs to pick one.
-  const [pos, sos, parties, brokers, waiting, lastRst, recentRes] = await Promise.all([
+  const [pos, sos, parties, brokers, waiting, lastRst, recentRes, recallRes] = await Promise.all([
     supabase.rpc("weighbridge_open_saudas", { p_direction: "inbound" }),
     supabase.rpc("weighbridge_open_saudas", { p_direction: "outbound" }),
     supabase.from("parties").select("id, name, kind").eq("active", true).order("name"),
@@ -48,6 +48,10 @@ export default async function CaptureTicketPage({ searchParams }: { searchParams
       .select("id, rst, vehicle_no, direction, gross_kg, tare_kg, net_kg, weighed_at, status, po_line_id, so_line_id, parties(name)")
       .order("weighed_at", { ascending: false })
       .limit(8),
+    // F3: the truck brought back for its second weight.
+    recallId && /^[0-9a-f-]{36}$/.test(recallId)
+      ? supabase.from("weighbridge_tickets").select("*, parties(name), brokers(name)").eq("id", recallId).maybeSingle()
+      : Promise.resolve({ data: null }),
   ]);
   type Recent = {
     id: string;
@@ -75,37 +79,96 @@ export default async function CaptureTicketPage({ searchParams }: { searchParams
       at: dateTime(t.weighed_at),
     }),
   );
-  type Sauda = { line_id: string; order_no: string; party_id: string | null; party: string | null; broker_id: string | null; broker: string | null; variety: string };
+  type Sauda = { line_id: string; order_no: string; party_id: string | null; party: string | null; broker_id: string | null; broker: string | null; variety: string; remaining_kg: number | null; vehicle_type: string | null; vehicles_left: number | null };
+  // A used-up PO (no vehicles or no quintals left) is not offered.
+  const usable = (r: Sauda) => (r.vehicle_type ? Number(r.vehicles_left ?? 0) > 0 : r.remaining_kg === null || Number(r.remaining_kg) > 0);
   const toSauda = (r: Sauda): TicketSauda => ({
     line_id: r.line_id,
-    label: `${r.order_no} · ${r.party ?? "party not known"} · ${r.variety}${r.broker ? ` · ${r.broker}` : ""}`,
+    order_no: r.order_no,
+    variety: r.variety,
     party_id: r.party_id,
     party: r.party,
     broker_id: r.broker_id,
-    broker: r.broker,
   });
-  const purchaseSaudas = ((pos.data ?? []) as Sauda[]).map(toSauda);
-  const salesSaudas = ((sos.data ?? []) as Sauda[]).map(toSauda);
+  const purchaseSaudas = ((pos.data ?? []) as Sauda[]).filter(usable).map(toSauda);
+  const salesSaudas = ((sos.data ?? []) as Sauda[]).filter(usable).map(toSauda);
   const all = (parties.data ?? []) as { id: string; name: string; kind: string }[];
   const suppliers = all.filter((p) => p.kind === "supplier" || p.kind === "both");
-  const customers = all.filter((p) => p.kind === "customer" || p.kind === "both");
+  type Recalled = Recent & {
+    vehicle_type: string | null;
+    charges?: number | null;
+    material?: string | null;
+    direction: "inbound" | "outbound";
+    party_id: string | null;
+    broker_id: string | null;
+    brokers: { name: string } | null;
+  };
+  const found = recallRes.data as unknown as Recalled | null;
+  const gone = !!recallId && (!found || ["cancelled", "duplicate"].includes(found.status) || (found.gross_kg !== null && found.tare_kg !== null));
+  const rec = gone ? null : found;
+  const recLine = rec ? (rec.po_line_id ?? rec.so_line_id) : null;
+  const recSauda = recLine ? ([...(pos.data ?? []), ...(sos.data ?? [])] as Sauda[]).find((s) => s.line_id === recLine) : undefined;
+  const canAddSauda = !!rec && !recLine && ["awaiting_qc", "qc_in_progress", "submitted"].includes(rec.status);
+  const kept = (label: string, value: React.ReactNode) => (
+    <div key={label}>
+      <span className="label">{label}</span>
+      <div className="input bg-slate-100 font-semibold">{value || "—"}</div>
+    </div>
+  );
 
   return (
     <>
-      <PageHeader title="New weighing" crumbs={[{ label: "Weighbridge", href: "/weighbridge" }]} />
-      <Flash error={error} />
+      <PageHeader title={rec ? `Second weight · RST ${rec.rst}` : "New weighing"} crumbs={[{ label: "Weighbridge", href: "/weighbridge" }]} />
+      <Flash error={error ?? (denied ? "You don't have access to that module." : gone ? "This truck is not waiting for a second weight." : undefined)} notice={notice} />
       <WeighHero
         targets={[
-          { id: "gross_kg", label: "gross", key: "F1" },
-          { id: "tare_kg", label: "tare", key: "F2" },
+          ...(rec && rec.gross_kg !== null ? [] : [{ id: "gross_kg", label: "gross", key: "F1" as const }]),
+          ...(rec && rec.tare_kg !== null ? [] : [{ id: "tare_kg", label: "tare", key: "F2" as const }]),
         ]}
       />
-      <form action={captureTicket}>
-        <div className="mb-5">
-          <RecallTicket tickets={pending} />
-        </div>
+      <div className="mb-5 flex flex-wrap items-start gap-2">
+        <RecallTicket tickets={pending} />
+        {rec && (
+          <Link href="/weighbridge/capture" className="btn-secondary">
+            New truck instead
+          </Link>
+        )}
+      </div>
+      <form key={rec?.id ?? "new"} action={rec ? completeWeighing : captureTicket}>
+        {rec && (
+          <>
+            <input type="hidden" name="id" value={rec.id} />
+            <input type="hidden" name="rst" value={rec.rst} />
+            <input type="hidden" name="from" value="capture" />
+          </>
+        )}
         <div className="grid items-start gap-5 xl:grid-cols-[1.3fr_1fr]">
           <Card title="Vehicle and order">
+            {rec ? (
+              <div className="space-y-4 p-5">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {kept("RST number", rec.rst)}
+                  {kept("Vehicle number", rec.vehicle_no)}
+                  {kept("Purchase or sale", rec.direction === "inbound" ? "Purchase (PO)" : "Sale (SO)")}
+                  {kept("First weight taken", dateTime(rec.weighed_at))}
+                  {kept("Vehicle type", rec.vehicle_type)}
+                  {kept("Weighing charges (₹)", rec.charges ?? "")}
+                  {kept("Material / item", rec.material)}
+                  {recLine && kept(rec.direction === "inbound" ? "PO" : "SO", recSauda ? `${recSauda.order_no} · ${recSauda.variety}` : "Set")}
+                  {!canAddSauda && rec.direction === "inbound" && kept("Party", rec.parties?.name)}
+                  {!canAddSauda && rec.direction === "inbound" && kept("Broker", rec.brokers?.name)}
+                </div>
+                {canAddSauda && (
+                  <TicketParty
+                    purchaseSaudas={purchaseSaudas}
+                    salesSaudas={salesSaudas}
+                    parties={suppliers}
+                    brokers={brokers.data ?? []}
+                    recalled={{ direction: rec.direction, party_id: rec.party_id, broker_id: rec.broker_id }}
+                  />
+                )}
+              </div>
+            ) : (
             <div className="space-y-4 p-5">
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
@@ -124,7 +187,7 @@ export default async function CaptureTicketPage({ searchParams }: { searchParams
                   <input id="vehicle_no" name="vehicle_no" className="input font-semibold uppercase" placeholder="UP 32 NX 2425" required autoFocus={!!nextRst} />
                 </div>
               </div>
-              <TicketParty purchaseSaudas={purchaseSaudas} salesSaudas={salesSaudas} parties={suppliers} customers={customers} brokers={brokers.data ?? []} />
+              <TicketParty purchaseSaudas={purchaseSaudas} salesSaudas={salesSaudas} parties={suppliers} brokers={brokers.data ?? []} />
               <div className="grid gap-4 sm:grid-cols-2">
                 <VehicleCharges />
                 <div>
@@ -155,16 +218,17 @@ export default async function CaptureTicketPage({ searchParams }: { searchParams
                 </div>
               </details>
             </div>
+            )}
           </Card>
 
           <Card tone="#c08a24" title="Weights">
             <div className="space-y-4 p-5">
               <div className="grid gap-4 sm:grid-cols-2">
-                <WeightInput id="gross_kg" name="gross_kg" label="Gross weight" locked={locked} />
-                <WeightInput id="tare_kg" name="tare_kg" label="Tare weight" locked={locked} />
+                <WeightInput id="gross_kg" name="gross_kg" label="Gross weight" defaultKg={rec?.gross_kg} locked={locked} big />
+                <WeightInput id="tare_kg" name="tare_kg" label="Tare weight" defaultKg={rec?.tare_kg} locked={locked} big />
               </div>
-              <NetPreview />
-              <p className="text-[13px] text-slate-500">One weight is enough to save. Bring the truck back with F3 for its second weight.</p>
+              <NetPreview initial={rec ? { gross_kg: rec.gross_kg === null ? null : Number(rec.gross_kg), tare_kg: rec.tare_kg === null ? null : Number(rec.tare_kg) } : undefined} />
+              <p className="text-[13px] text-slate-500">{rec ? `The first weight is kept. Take the ${rec.gross_kg === null ? "gross with F1" : "tare with F2"}, then save.` : "One weight is enough to save. Bring the truck back with F3 for its second weight."}</p>
               <ManualUnlock verify={verifyAdminPassword} defaultEmail={hasRole(profile, ["admin"]) ? (profile.email ?? "") : ""} />
               <div className="grid gap-2 sm:grid-cols-2">
                 <button className="btn-secondary min-h-12 justify-center text-[15px]">Save</button>
@@ -208,7 +272,7 @@ export default async function CaptureTicketPage({ searchParams }: { searchParams
                 {recent.map((t) => (
                   <tr key={t.id}>
                     <td className="font-semibold">
-                      <Link href={`/weighbridge?id=${t.id}`} className="hover:underline">
+                      <Link href={t.net_kg === null && !["cancelled", "duplicate"].includes(t.status) ? `/weighbridge/capture?t=${t.id}` : `/weighbridge?id=${t.id}`} className="hover:underline">
                         {t.rst}
                       </Link>
                     </td>
@@ -218,7 +282,7 @@ export default async function CaptureTicketPage({ searchParams }: { searchParams
                     <td className="num">{kgs(t.gross_kg)}</td>
                     <td className="num">{kgs(t.tare_kg)}</td>
                     <td className="num font-semibold">{t.net_kg === null && !["cancelled", "duplicate"].includes(t.status) ? <Badge tone="amber">2nd weight pending</Badge> : kgs(t.net_kg)}</td>
-                    <td>{t.po_line_id ? "PO set" : t.so_line_id ? "SO set" : t.status === "awaiting_qc" ? <Badge tone="amber">Not assigned</Badge> : "—"}</td>
+                    <td>{t.po_line_id ? "PO set" : t.so_line_id ? "SO set" : ["awaiting_qc", "qc_in_progress", "submitted"].includes(t.status) ? <Badge tone="amber">Not assigned</Badge> : "—"}</td>
                     <td>
                       <Link href={`/weighbridge/slip/${t.id}?print=1`} prefetch={false} className="btn-secondary py-1 text-xs whitespace-nowrap" aria-label={`Print slip of RST ${t.rst} again`}>
                         <Printer className="size-3.5" /> Print again

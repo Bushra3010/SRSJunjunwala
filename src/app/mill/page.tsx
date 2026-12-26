@@ -29,9 +29,9 @@ import { Flash } from "@/components/ui";
 import { LiveRefresh } from "@/components/live-refresh";
 import { hasRole, requireModule } from "@/lib/auth";
 import { FAULT_REPORTERS, STAGE_OPERATORS } from "@/lib/roles";
-import { loadMasters, type Batch } from "@/lib/production";
+import { loadMasters, riceLengths, type Batch } from "@/lib/production";
 import { Clock, OnlineStatus, PressButton } from "../floor/floor-client";
-import { millFault, millStart, millStop } from "./actions";
+import { millFault, millGrader, millStart, millStop } from "./actions";
 import { OpenFaults } from "../floor/open-faults";
 
 export const dynamic = "force-dynamic";
@@ -90,7 +90,9 @@ export default async function MillPage({ searchParams }: { searchParams: Promise
   const line = m.equipment.find((e) => e.kind === "mill_line");
   const millIds = [line?.id, ...feedTanks.map((t) => t.id)].filter(Boolean) as string[];
 
-  const [waitingRes, runningRes, faultsRes, openRes] = await Promise.all([
+  const [graderRes, tanksRes, waitingRes, runningRes, faultsRes, openRes] = await Promise.all([
+    m.supabase.from("grader_runs").select("variety_id, started_at").eq("line_id", line?.id ?? "00000000-0000-0000-0000-000000000000").is("ended_at", null).maybeSingle(),
+    m.supabase.rpc("rice_tank_status"),
     m.supabase.rpc("feed_tanks_waiting"),
     m.supabase.from("production_batches").select("id, batch_no, input_kg, started_at, variety_id").eq("stage", "milling").eq("status", "running").order("started_at"),
     m.supabase
@@ -132,6 +134,9 @@ export default async function MillPage({ searchParams }: { searchParams: Promise
       estimate.set(r.id, error || data === null ? null : Number(data));
     }),
   );
+  const lengths = riceLengths(m);
+  const graderNow = graderRes.data as { variety_id: string; started_at: string } | null;
+  const fullTanks = ((tanksRes.data ?? []) as { tank_id: string; name: string; variety: string | null; balance_kg: number; active: boolean }[]).filter((t) => t.active && Number(t.balance_kg) >= 1);
   const millBusy = running.length > 0;
   const faults = (faultsRes.data ?? []) as { id: string; equipment_id: string | null; description: string; started_at: string; ended_at: string | null }[];
   const back = "/mill";
@@ -179,6 +184,45 @@ export default async function MillPage({ searchParams }: { searchParams: Promise
             };
           })}
         />
+
+        {/* Grader: one rice length at a time */}
+        {!graderRes.error && (
+          <section className="overflow-hidden rounded-2xl border border-[#d7dde8] bg-white shadow-sm">
+            <h2 className="flex items-center justify-center gap-3 bg-[#13284b] py-3 text-white">
+              <Layers className="size-7 text-[#c9d6ee]" />
+              <Bi hi="ग्रेडर: चावल की लंबाई" en="Grader: rice length" className="text-[17px] font-extrabold" />
+            </h2>
+            <div className="grid gap-3 p-3">
+              <p className="text-center text-[15px] font-bold">
+                {graderNow ? (
+                  <>
+                    अभी / Now: <span className="text-[20px] font-extrabold text-[#14632f]">{m.varietyById.get(graderNow.variety_id)?.name}</span> · {time(graderNow.started_at)} से / since
+                  </>
+                ) : (
+                  "ग्रेडर की लंबाई चुनें / Choose the grader's length"
+                )}
+              </p>
+              {fullTanks.length > 0 && (
+                <p className="rounded-xl bg-[#fff6dc] px-3 py-2 text-[13px] font-semibold text-[#7a5408]">
+                  दूसरी लंबाई से पहले टैंक खाली करें / Empty the tank before another length: {fullTanks.map((t) => `${t.name} (${t.variety}, ${qtl(t.balance_kg)} q)`).join(", ")}
+                </p>
+              )}
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {lengths.map((v) => (
+                  <form key={v.id} action={millGrader}>
+                    <input type="hidden" name="back" value={back} />
+                    <input type="hidden" name="line_id" value={line?.id ?? ""} />
+                    <input type="hidden" name="variety_id" value={v.id} />
+                    <input type="hidden" name="name" value={v.name} />
+                    <PressButton tone={graderNow?.variety_id === v.id ? "start" : "navy"} disabled={!canMill || !line || graderNow?.variety_id === v.id} pendingText="रुकिए… / Saving…">
+                      {v.name}
+                    </PressButton>
+                  </form>
+                ))}
+              </div>
+            </div>
+          </section>
+        )}
 
         <div className="grid gap-5 lg:grid-cols-2">
           {/* Feed tank selection */}

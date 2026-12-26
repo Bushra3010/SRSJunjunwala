@@ -22,6 +22,7 @@ export function WeightInput({
   required,
   min = "0",
   locked: lockedProp,
+  big,
 }: {
   id: string;
   name: string;
@@ -32,6 +33,8 @@ export function WeightInput({
   min?: string;
   /** The weight can only come from the weighbridge; typing needs the administrator's password (ManualUnlock). */
   locked?: boolean;
+  /** Larger figures, for the weighing screen. */
+  big?: boolean;
 }) {
   const [q, setQ] = useState(defaultKg == null || defaultKg === "" ? "" : String(Number(defaultKg) / 100));
   // The live weighbridge reading can fill this box ("Use as gross / tare" in LiveWeight).
@@ -72,7 +75,7 @@ export function WeightInput({
         min={min}
         step="0.01"
         required={required}
-        className={`input${locked ? " bg-slate-100" : ""}`}
+        className={`input${locked ? " bg-slate-100" : ""}${big ? " h-16 text-[32px] font-extrabold text-ink tabular-nums" : ""}`}
         readOnly={locked}
         title={locked ? "Locked. The weight comes from the weighbridge; typing needs the administrator's password." : undefined}
         value={q}

@@ -56,6 +56,13 @@ export async function packTank(fd: FormData) {
   );
 }
 
+/** The tank's real quantity; 0 = it is empty and ready for the next length. */
+export async function countTank(fd: FormData) {
+  const actual = kg(fd, "actual_q");
+  if (actual === null) back(PATH, { error: "Enter the quantity in the tank, or 0 when it is empty" });
+  return run("set_rice_tank_count", { p_tank: str(fd, "tank_id"), p_actual_kg: actual, p_reason: str(fd, "reason") }, () => `${str(fd, "name")}: quantity corrected`);
+}
+
 export async function cancelPacking(fd: FormData) {
   return run("cancel_packing", { p_id: str(fd, "id"), p_reason: str(fd, "reason") }, () => "Packing cancelled; the rice is back in the tank");
 }

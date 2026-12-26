@@ -53,8 +53,9 @@ export default async function SalesQcPage({ searchParams }: { searchParams: Prom
 
       let form: React.ReactNode = null;
       if (editable) {
-        const [locations, sos] = await Promise.all([
+        const [locations, varieties, sos] = await Promise.all([
           supabase.from("locations").select("id, name").eq("active", true).order("name"),
+          supabase.from("varieties").select("id, name").eq("active", true).order("name"),
           supabase
             .from("sales_orders")
             .select("id, so_no, parties(name), brokers(name), so_lines(id, line_no, variety_id, varieties(name))")
@@ -94,10 +95,12 @@ export default async function SalesQcPage({ searchParams }: { searchParams: Prom
             action={saveSalesQc}
             saudas={saudas}
             locations={locations.data ?? []}
+            varieties={varieties.data ?? []}
             ticketNetKg={t.net_kg == null ? null : Number(t.net_kg)}
             initial={{
               // The SO picked at the weighbridge (Assign sauda) is filled in.
               so_line_id: line?.so_line_id ?? t.so_line_id ?? "",
+              variety_id: line?.variety_id ?? "",
               location_id: qc.location_id ?? "",
               driver_name: qc.driver_name ?? "",
               driver_phone: qc.driver_phone ?? "",

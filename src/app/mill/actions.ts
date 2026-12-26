@@ -83,6 +83,16 @@ export async function millStop(fd: FormData) {
   go(path, { notice: `${str(fd, "batch_no")} मिलिंग बंद, मानक से चावल लगभग ${q} क्विंटल / Milling stopped, rice output about ${q} q from the standard` });
 }
 
+/** The foreman changes the grader to the next rice length. */
+export async function millGrader(fd: FormData) {
+  const path = backPath(fd);
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("set_grader", { p_line: str(fd, "line_id"), p_variety: str(fd, "variety_id") });
+  if (error) fail(path, error);
+  revalidatePath("/production/packing");
+  go(path, { notice: `ग्रेडर अब ${str(fd, "name")} पर / Grader is now on ${str(fd, "name")}` });
+}
+
 /** Fault report for a mill machine. The machine is kept at the start of the description. */
 export async function millFault(fd: FormData) {
   const path = backPath(fd);

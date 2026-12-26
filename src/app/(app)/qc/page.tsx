@@ -51,10 +51,13 @@ export default async function QcPage({ searchParams }: { searchParams: Promise<S
     .limit(100);
   // A purchase truck reaches QC only once the weighbridge has assigned its sauda (setting qc_needs_sauda).
   const { data: needsSauda } = await supabase.from("calc_settings").select("value").eq("key", "qc_needs_sauda").maybeSingle();
-  const gate = tab === "inbound" && Number(needsSauda?.value ?? 1) === 1;
+  // Since 26 Dec QC does not wait for either (setting qc_waits_for_sauda); only the posting does.
+  const { data: waits } = await supabase.from("calc_settings").select("value").eq("key", "qc_waits_for_sauda").maybeSingle();
+  const free = !!waits && Number(waits.value) === 0;
+  const gate = !free && tab === "inbound" && Number(needsSauda?.value ?? 1) === 1;
   // A sauda assigned after weighing also waits for the accountant (setting sauda_needs_approval, there once the step is in the database).
   const { data: needsApproval } = await supabase.from("calc_settings").select("value").eq("key", "sauda_needs_approval").maybeSingle();
-  const approval = Number(needsApproval?.value ?? 0) === 1;
+  const approval = !free && Number(needsApproval?.value ?? 0) === 1;
   const all = (queueData ?? []) as Ticket[];
   const queue = all.filter((t) => t.status !== "awaiting_qc" || ((!gate || t.po_line_id) && (!approval || t.sauda_approved_at || (tab === "inbound" && !t.po_line_id))));
   const held = all.filter((t) => !queue.includes(t));
@@ -64,7 +67,7 @@ export default async function QcPage({ searchParams }: { searchParams: Promise<S
   const groups: { title: string; status: string; hint: string }[] = [
     { title: "Awaiting QC", status: "awaiting_qc", hint: "Trucks at the point, QC not started" },
     { title: "In progress", status: "qc_in_progress", hint: "Draft QC saved" },
-    { title: "Submitted for review", status: "submitted", hint: "Waiting for QC head to post" },
+    { title: "Submitted for review", status: "submitted", hint: "Posted once the truck is fully weighed and its sauda approved" },
   ];
 
   return (
