@@ -146,7 +146,7 @@ export function InboundForm({
             </thead>
             <tbody>
               {lines.map((l, i) => {
-                const options = poLines.filter((p) => (!supplier || p.supplier_id === supplier) && (!l.variety_id || p.variety_id === l.variety_id));
+                const options = poLines.filter((p) => (!supplier || p.supplier_id === supplier || p.id === l.po_line_id) && (!l.variety_id || p.variety_id === l.variety_id));
                 return (
                   <tr key={i}>
                     <td className="text-slate-500">{i + 1}</td>

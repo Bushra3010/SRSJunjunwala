@@ -164,7 +164,7 @@ export default async function CaptureTicketPage({ searchParams }: { searchParams
                     salesSaudas={salesSaudas}
                     parties={suppliers}
                     brokers={brokers.data ?? []}
-                    recalled={{ direction: rec.direction, party_id: rec.party_id, broker_id: rec.broker_id }}
+                    recalled={{ direction: rec.direction, party: rec.parties?.name ?? null, broker_id: rec.broker_id }}
                   />
                 )}
               </div>

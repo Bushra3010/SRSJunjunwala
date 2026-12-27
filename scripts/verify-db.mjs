@@ -1249,8 +1249,8 @@ async function main() {
       const p = await one(tx, "insert into public.purchase_orders (plant_id, supplier_id, broker_id) values ($1, $2, $3) returning id", [PLANT, ann, bro.id]);
       return (await one(tx, "insert into public.po_lines (po_id, line_no, variety_id, ordered_kg) values ($1, 1, $2, 10000) returning id", [p.id, v])).id;
     });
-    await expectError("a PO of another party is refused", users.weighbridge_operator,
-      (tx) => tx.query("select public.set_ticket_parties($1, $2, null, $3)", [tk2.id, other, po2]), /another party/);
+    await as(users.weighbridge_operator, (tx) => tx.query("select public.set_ticket_parties($1, $2, null, $3)", [tk2.id, other, po2]));
+    check("a truck of another party than the PO's keeps its own party", (await one(db, "select party_id from public.weighbridge_tickets where id = $1", [tk2.id])).party_id === other);
     await as(users.weighbridge_operator, (tx) => tx.query("select public.set_ticket_parties($1, null, $2, $3)", [tk2.id, bro.id, po2]));
     const t3 = await one(db, "select party_id, broker_id from public.weighbridge_tickets where id = $1", [tk2.id]);
     check("picking a PO that has a party fills the party", t3.party_id === ann && t3.broker_id === bro.id);
@@ -2121,13 +2121,17 @@ async function main() {
 
     const b = await weigh(99902, "UP41AP0002");
     await op("select public.set_sauda_at_weighing($1, 'po', $2)", [b.id, pol]);
-    check("PO picked on the weighing screen: no approval, QC starts at once", !!(await as(users.qc_unloading, (tx) => one(tx, "select public.start_qc_inbound($1) as id", [b.id]))).id);
+    check("PO picked on the weighing screen: it goes to the accountant too", (await tick(b.id)).sauda_approved_at === null
+      && (await as(users.accountant, (tx) => all(tx, "select * from public.sauda_approvals()"))).some((r) => r.ticket_id === b.id));
+    await acc("select public.approve_ticket_sauda($1, $2)", [b.id, pol]);
+    check("…approved: QC starts", !!(await as(users.qc_unloading, (tx) => one(tx, "select public.start_qc_inbound($1) as id", [b.id]))).id);
     await expectError("that short cut works only once, at weighing", users.weighbridge_operator, (tx) => tx.query("select public.set_sauda_at_weighing($1, 'po', $2)", [b.id, pol2]), /Use Assign sauda/);
     const c = await weigh(99903, "UP41AP0003", "outbound");
     await op("select public.set_sauda_at_weighing($1, 'so', $2)", [c.id, sol]);
     t = await tick(c.id);
     check("SO picked on the weighing screen: customer order set, empty weight kept", t.so_line_id === sol && t.direction === "outbound" && Number(t.tare_kg) === 15000);
-    check("…and Sales QC starts", !!(await as(users.qc_loading, (tx) => one(tx, "select public.start_qc_outbound($1) as id", [c.id]))).id);
+    await acc("select public.approve_ticket_sauda($1, $2)", [c.id, sol]);
+    check("…and Sales QC starts once approved", !!(await as(users.qc_loading, (tx) => one(tx, "select public.start_qc_outbound($1) as id", [c.id]))).id);
     const d = await weigh(99904, "UP41AP0004", "outbound");
     await expectError("a sales lorry without an SO waits too", users.qc_loading, (tx) => tx.query("select public.start_qc_outbound($1)", [d.id]), /no sales order yet/);
     await op("select public.set_ticket_sale($1, $2)", [d.id, sol]);
@@ -2199,6 +2203,28 @@ async function main() {
     await acc("select public.approve_ticket_sauda($1, $2)", [e3.id, sol]);
     await as(users.qc_head, (tx) => tx.query("select public.post_qc_outbound($1, 'x')", [q3]));
     check("approved: it posts on the SO", (await one(db, "select so_line_id from public.qc_outbound_lines where qc_id = $1", [q3])).so_line_id === sol);
+
+    console.log("\nClient 27 Dec: party of the truck, bulk approval");
+    const other = (await one(db, "select id from public.parties where name = 'Kaveri Agro'")).id;
+    const f1 = await weigh(99921, "UP41BK0001"), f2 = await weigh(99922, "UP41BK0002"), f3 = await weigh(99923, "UP41BK0003");
+    await op("select public.set_sauda_at_weighing($1, 'po', $2, $3)", [f1.id, pol, other]);
+    await op("select public.set_sauda_at_weighing($1, 'po', $2)", [f2.id, pol]);
+    await op("select public.set_sauda_at_weighing($1, 'po', $2)", [f3.id, pol3]);
+    const qf1 = await qcIn(f1.id, v, pol), qf3 = await qcIn(f3.id, v);
+    await submit(qf1); await submit(qf3);
+    for (const f of [f1, f2, f3]) await op("select public.complete_weighing($1, null, 5000)", [f.id]);
+    q = await st(qf1);
+    check("QC is entered before the approval, with the truck's own party", q.s === "submitted" && q.supplier_id === other && q.po_line_id === pol && q.moves === 0, JSON.stringify(q));
+    const items = JSON.stringify([{ ticket: f3.id, line: pol3 }, { ticket: f1.id, line: pol }, { ticket: f2.id, line: pol }]);
+    await expectError("the weighbridge operator cannot approve in bulk", users.weighbridge_operator, (tx) => tx.query("select * from public.approve_ticket_saudas($1::jsonb)", [items]), /PERMISSION|not allowed/i);
+    const res = await as(users.accountant, (tx) => all(tx, "select * from public.approve_ticket_saudas($1::jsonb)", [items]));
+    check("bulk approval: the wrong one is named, the others go through", res.length === 3 && res[0].rst === 99923 && /QC recorded/.test(res[0].error ?? "") && !res[1].error && !res[2].error, JSON.stringify(res));
+    q = await st(qf1);
+    check("…approved: posted, and its slip is in the truck's party", q.s === "posted" && q.moves === 1
+      && (await one(db, "select party_id from public.purchase_slips where qc_id = $1", [qf1])).party_id === other, JSON.stringify(q));
+    check("…the wrong one still waits", (await tick(f3.id)).sauda_approved_at === null && (await tick(f2.id)).sauda_approved_by === users.accountant);
+    await acc("select public.change_ticket_sauda($1, 'po', $2)", [f3.id, pol]);
+    check("the accountant's change takes the new PO's party", (await one(db, "select party_id from public.weighbridge_tickets where id = $1", [f3.id])).party_id === ann);
   }
 
   console.log("\nClient 25 Dec: tanks per variety, packing from the tank, recovery per variety");

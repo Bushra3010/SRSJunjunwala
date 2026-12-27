@@ -199,7 +199,7 @@ export default async function AssignSaudaPage({ searchParams }: { searchParams: 
                   broker_id: isSale ? "" : (sel.broker_id ?? ""),
                   variety_id: (isSale ? currentSo?.variety_id : current?.variety_id) ?? "",
                   po_line_ids: current ? currentIds : [],
-                  party: current && !current.party ? (sel.parties?.name ?? "") : "",
+                  party: current && sel.parties?.name !== current.party ? (sel.parties?.name ?? "") : "",
                 }}
                 action={assignSauda}
               />

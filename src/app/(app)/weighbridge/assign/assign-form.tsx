@@ -325,11 +325,6 @@ export function AssignForm({
           <label className="label" htmlFor="party_name">
             6. Party <span className="font-normal text-muted">(optional)</span>
           </label>
-          {poParty ? (
-            <p className="mt-1 rounded-lg bg-canvas p-3 text-[13px] text-ink">
-              <b>{poParty}</b> <span className="text-muted">— the party on {chosen.length > 1 ? "these POs" : "this PO"}</span>
-            </p>
-          ) : (
             <>
               <input
                 id="party_name"
@@ -337,7 +332,7 @@ export function AssignForm({
                 list="party-names"
                 value={party}
                 onChange={(e) => setParty(e.target.value)}
-                placeholder="Type the party of this truck, or leave empty"
+                placeholder={poParty ?? "Type the party of this truck, or leave empty"}
                 autoComplete="off"
                 className="input mt-1 min-h-11"
               />
@@ -347,10 +342,9 @@ export function AssignForm({
                 ))}
               </datalist>
               <p className="mt-1 text-[12px] text-muted">
-                One PO can have trucks from different parties. A new name is added to the party list. It can also be filled in later on the slip.
+                {poParty ? `The PO is in the name of ${poParty}: leave empty for that party, or type another one if this truck is theirs. ` : ""}One PO can have trucks from different parties. A new name is added to the party list. It can also be filled in later on the slip.
               </p>
             </>
-          )}
         </div>
       )}
 

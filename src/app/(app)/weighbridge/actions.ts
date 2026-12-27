@@ -31,6 +31,15 @@ export async function verifyAdminPassword(email: string, password: string): Prom
   return { ok: true, name: (p?.full_name as string) || email };
 }
 
+/** The truck's party: one from the list, or a typed name (reused if it is in the masters, else added). */
+async function truckParty(supabase: Awaited<ReturnType<typeof createClient>>, fd: FormData): Promise<{ party: string | null; error: { message: string } | null }> {
+  const id = optStr(fd, "party_id");
+  const name = optStr(fd, "party_name");
+  if (id || !name) return { party: id, error: null };
+  const { data, error } = await supabase.rpc("weighbridge_party", { p_name: name });
+  return { party: (data as string | null) ?? null, error };
+}
+
 export async function captureTicket(fd: FormData) {
   let rst = Number(str(fd, "rst"));
   const vehicle = str(fd, "vehicle_no");
@@ -48,12 +57,13 @@ export async function captureTicket(fd: FormData) {
   if (gross === null && tare === null) back("/weighbridge/capture", { error: "Enter at least the first weight" });
   // The QC man no longer picks these, so the ticket carries them. Party and broker are optional
   // (no broker = no brokerage; the party may not be known yet).
-  const party = optStr(fd, "party_id");
   const broker = optStr(fd, "broker_id");
   // PO line for a purchase, SO line for a sale; empty = not known, the truck waits in Assign sauda.
   const line = optStr(fd, "sauda_line_id");
 
   const supabase = await createClient();
+  const { party, error: partyError } = direction === "inbound" ? await truckParty(supabase, fd) : { party: null, error: null };
+  if (partyError) back("/weighbridge/capture", { error: partyError });
   // The RST is not the operator's to choose: it runs on from the last ticket of the open cycle.
   // Only the first ticket of a cycle takes the number entered.
   const { data: last } = await supabase
@@ -88,7 +98,7 @@ export async function captureTicket(fd: FormData) {
     .single();
 
   if (error) back("/weighbridge/capture", { error });
-  // A sauda picked here goes through the same checks as Assign sauda, but needs no approval.
+  // A sauda picked here goes through the same checks as Assign sauda, and to the accountant's list like it.
   if (line && data.status === "awaiting_qc") {
     const sale = direction === "outbound";
     let { error: sErr } = await supabase.rpc("set_sauda_at_weighing", { p_ticket: data.id, p_kind: sale ? "so" : "po", p_line: line, p_party: party, p_broker: broker });
@@ -105,7 +115,7 @@ export async function captureTicket(fd: FormData) {
   const notice =
     data.status === "awaiting_qc"
       ? line
-        ? `RST ${rst} saved. It is in the QC list.`
+        ? `RST ${rst} saved. It is in the QC list and in the accountant's approval list.`
         : `RST ${rst} saved without a PO or SO. It is in the QC list, and waits in Assign sauda.`
       : `Ticket ${data.pid} saved as ${data.status}: ${data.exception_reason}`;
   // "Save + print slip": straight to the weighment slip, print dialog open.
@@ -128,10 +138,12 @@ export async function completeWeighing(fd: FormData) {
   // PO / SO, party or broker that has become known since the first weight.
   if (recalled && str(fd, "direction")) {
     const line = optStr(fd, "sauda_line_id");
-    const party = optStr(fd, "party_id");
     const broker = optStr(fd, "broker_id");
     const sale = str(fd, "direction") === "outbound";
-    const { error: sErr } = sale
+    const { party, error: partyError } = sale ? { party: null, error: null } : await truckParty(supabase, fd);
+    const { error: sErr } = partyError
+      ? { error: partyError }
+      : sale
       ? line
         ? await supabase.rpc("set_ticket_sale", { p_ticket: id, p_so_line: line })
         : { error: null }
@@ -231,14 +243,10 @@ export async function assignSauda(fd: FormData) {
   const poLines = fd.getAll("po_line_ids").map(String).filter((x) => /^[0-9a-f-]{36}$/.test(x));
   if (!poLines.length) back(here, { error: "Choose the PO" });
   const supabase = await createClient();
-  // Party is optional: typed by the operator when the PO has none (reused if already in the masters).
-  let party: string | null = null;
+  // Party is optional: typed by the operator when the PO has none, or the truck is another party's.
   const partyName = optStr(fd, "party_name");
-  if (partyName) {
-    const { data, error: pErr } = await supabase.rpc("weighbridge_party", { p_name: partyName });
-    if (pErr) back(here, { error: pErr });
-    party = (data as string | null) ?? null;
-  }
+  const { party, error: partyError } = await truckParty(supabase, fd);
+  if (partyError) back(here, { error: partyError });
   const { error } = await supabase.rpc("set_ticket_saudas", {
     p_ticket: ticket,
     p_party: party,

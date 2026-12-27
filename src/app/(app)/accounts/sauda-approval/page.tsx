@@ -1,5 +1,6 @@
 import { AccountsNav } from "@/components/accounts";
 import { SaudaApprovalButtons, type SaudaChoice } from "@/components/sauda-approval-buttons";
+import { BulkApprove, BulkTick } from "@/components/sauda-bulk-approve";
 import { Badge, Card, Empty, Flash, Note, PageHeader } from "@/components/ui";
 import { hasRole, requireModule } from "@/lib/auth";
 import { dateTime, wt } from "@/lib/format";
@@ -31,7 +32,11 @@ type Row = {
   qc_variety?: string | null;
 };
 
-/** Trucks whose PO / SO was assigned after weighing. QC goes on meanwhile; its entry is posted once approved here. */
+/** QC found another variety than the sauda's: change the sauda, it cannot simply be approved. */
+const mismatch = (r: Row) => !!r.qc_variety && !!r.variety && !r.qc_variety.split(", ").includes(r.variety);
+const pickId = (r: Row) => `${r.ticket_id}:${r.line_id}`;
+
+/** Every truck with a PO / SO. QC goes on meanwhile; its entry is posted once approved here. */
 export default async function SaudaApprovalPage({ searchParams }: { searchParams: Promise<{ error?: string; notice?: string }> }) {
   const sp = await searchParams;
   const { supabase, profile } = await requireModule("accounts");
@@ -51,6 +56,7 @@ export default async function SaudaApprovalPage({ searchParams }: { searchParams
       <table className="table">
         <thead>
           <tr>
+            {!approved && <th aria-label="Select" />}
             <th>Truck</th>
             <th>PO / SO</th>
             <th>Party and broker</th>
@@ -62,6 +68,7 @@ export default async function SaudaApprovalPage({ searchParams }: { searchParams
         <tbody>
           {rows.map((r) => (
             <tr key={r.ticket_id}>
+              {!approved && <td>{!mismatch(r) && <BulkTick id={pickId(r)} label={`Select RST ${r.rst}`} />}</td>}
               <td className="whitespace-nowrap">
                 <b className="text-ink">RST {r.rst}</b> · {r.vehicle_no}
                 <div className="text-[11px] text-muted">{dateTime(r.weighed_at)}</div>
@@ -113,7 +120,7 @@ export default async function SaudaApprovalPage({ searchParams }: { searchParams
     <>
       <PageHeader
         title="Sauda approval"
-        description="Trucks weighed without a PO or SO, now assigned. Check the order, party and rate. If it is wrong, change it here. QC goes on meanwhile; stock and the purchase slip are made after you approve."
+        description="Trucks with their PO or SO. Check the order, party and rate, tick the right ones and approve them together, at any time of the day. If one is wrong, change it here. QC goes on meanwhile; stock and the purchase slip are made after you approve."
         crumbs={[{ label: "Accounts", href: "/accounts" }]}
       />
       <AccountsNav active="sauda-approval" />
@@ -125,7 +132,7 @@ export default async function SaudaApprovalPage({ searchParams }: { searchParams
       ) : (
         <div className="space-y-6">
           <Card tone="#c08a24" title={`Waiting for approval (${w.length})`}>
-            {w.length ? table(w, false) : <Empty>No truck is waiting for approval.</Empty>}
+            {w.length ? <BulkApprove ids={w.filter((r) => !mismatch(r)).map(pickId)}>{table(w, false)}</BulkApprove> : <Empty>No truck is waiting for approval.</Empty>}
           </Card>
           <Card title="Approved in the last 7 days">{d.length ? table(d, true) : <Empty>Nothing approved yet.</Empty>}</Card>
         </div>

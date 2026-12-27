@@ -106,6 +106,13 @@ Needs `supabase/apply_2026-12-26.sql` (after the 25 Dec file), run before the ne
   weighbridge login; the operations dashboard is `/dashboard`. What the slip prints: Weighbridge → Slip format.
 - **Varieties:** paddy / rice and the type of rice, in Admin → Masters; orders ask for them in that order.
 
+## Changes of 27 Dec 2026
+
+Needs `supabase/apply_2026-12-27.sql` (after the 26 Dec file), run before the new version is deployed.
+
+- **Party of the truck:** the PO list shows the party. After picking the PO the operator can enter a party when the PO has none, or another one than the PO's.
+- **Approval:** a PO / SO picked on the weighing screen also waits in Accounts → Sauda approval, where several are approved together. QC does not wait.
+
 ## Weighbridge machine push API
 
 The weighbridge software can push weighings straight to the ERP (`/api/weighbridge/v1/tickets`, `.../tickets/{id}`,
