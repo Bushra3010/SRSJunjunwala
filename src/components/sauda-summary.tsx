@@ -18,6 +18,9 @@ type Row = {
   remark: string;
 };
 
+/** All saudas of a broker together (A to Z, without a broker last); the newest first within a broker. */
+const byBroker = (a: Row, b: Row) => Number(a.broker === "—") - Number(b.broker === "—") || a.broker.localeCompare(b.broker, "en", { sensitivity: "base" });
+
 /**
  * Open purchase saudas, one table per variety, in the client's sauda sheet format:
  * S.No, date, broker, quintals, rate, party, and vehicles (booked, and how many have come).
@@ -77,6 +80,8 @@ export async function SaudaSummary({ supabase }: { supabase: SupabaseClient }) {
       groups.set(variety, rows);
     }
   }
+
+  for (const rows of groups.values()) rows.sort(byBroker);
 
   const today = new Date().toLocaleDateString("en-GB", { timeZone: "Asia/Kolkata", day: "2-digit", month: "2-digit", year: "2-digit" }).replaceAll("/", "-");
   const th = "border border-slate-400 px-2 py-1 text-center font-bold";
@@ -208,6 +213,8 @@ export async function SalesSaudaSummary({ supabase }: { supabase: SupabaseClient
       groups.set(variety, rows);
     }
   }
+
+  for (const rows of groups.values()) rows.sort(byBroker);
 
   const today = new Date().toLocaleDateString("en-GB", { timeZone: "Asia/Kolkata", day: "2-digit", month: "2-digit", year: "2-digit" }).replaceAll("/", "-");
   const th = "border border-slate-400 px-2 py-1 text-center font-bold";

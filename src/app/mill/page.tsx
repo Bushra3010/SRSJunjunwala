@@ -1,3 +1,4 @@
+import { InboxLink } from "@/components/inbox-link";
 import { randomUUID } from "node:crypto";
 import Image from "next/image";
 import Link from "next/link";
@@ -163,6 +164,7 @@ export default async function MillPage({ searchParams }: { searchParams: Promise
           <div className="ml-auto flex items-center gap-3">
             <Clock hindi />
             <OnlineStatus hindi />
+            <InboxLink />
           </div>
         </div>
       </header>

@@ -25,10 +25,10 @@ const Line = z.object({
  * ignored) is reused, not added twice; a supplier who now also buys from us (or the other
  * way round) becomes "both".
  */
-async function newPartyId(supabase: Awaited<ReturnType<typeof createClient>>, kind: "purchase" | "sales", fd: FormData, base: string): Promise<string> {
+async function newPartyId(supabase: Awaited<ReturnType<typeof createClient>>, kind: "purchase" | "sales", fd: FormData, page: string): Promise<string> {
   const name = str(fd, "new_party_name").replace(/\s+/g, " ");
-  if (!name) back(`${base}/new`, { error: `Type the new ${kind === "purchase" ? "party" : "customer"}'s name` });
-  if (name.length > 120) back(`${base}/new`, { error: "The name is too long" });
+  if (!name) back(page, { error: `Type the new ${kind === "purchase" ? "party" : "customer"}'s name` });
+  if (name.length > 120) back(page, { error: "The name is too long" });
   const want = kind === "purchase" ? "supplier" : "customer";
   // ilike without wildcards = case-insensitive equality; escape the wildcard characters.
   const { data: found } = await supabase
@@ -41,7 +41,7 @@ async function newPartyId(supabase: Awaited<ReturnType<typeof createClient>>, ki
   if (hit) {
     if (hit.kind !== want && hit.kind !== "both") {
       const { error } = await supabase.from("parties").update({ kind: "both", active: true }).eq("id", hit.id);
-      if (error) back(`${base}/new`, { error });
+      if (error) back(page, { error });
     }
     return hit.id as string;
   }
@@ -50,7 +50,7 @@ async function newPartyId(supabase: Awaited<ReturnType<typeof createClient>>, ki
     .insert({ name, kind: want, phone: optStr(fd, "new_party_phone"), gstin: optStr(fd, "new_party_gstin")?.toUpperCase() ?? null })
     .select("id")
     .single();
-  if (error) back(`${base}/new`, { error });
+  if (error) back(page, { error });
   return data!.id as string;
 }
 
@@ -81,7 +81,7 @@ async function createOrder(kind: "purchase" | "sales", fd: FormData) {
 
   const supabase = await createClient();
   // A new party typed in on the form is added (or found) only once the lines are valid.
-  if (partyId === NEW_PARTY) partyId = await newPartyId(supabase, kind, fd, base);
+  if (partyId === NEW_PARTY) partyId = await newPartyId(supabase, kind, fd, `${base}/new`);
   const header =
     kind === "purchase"
       ? {
@@ -179,7 +179,7 @@ export async function editSalesOrder(fd: FormData) {
   }
   const supabase = await createClient();
   let customer = str(fd, "party_id");
-  if (customer === NEW_PARTY) customer = await newPartyId(supabase, "sales", fd, "/sales-orders");
+  if (customer === NEW_PARTY) customer = await newPartyId(supabase, "sales", fd, path);
   const { error } = await supabase.rpc("edit_sales_order", {
     p_id: id,
     p: { customer_id: customer, broker_id: str(fd, "broker_id"), order_date: str(fd, "order_date"), required_by: str(fd, "due"), notes: str(fd, "notes"), ...saudaTerms(fd) },
@@ -188,4 +188,45 @@ export async function editSalesOrder(fd: FormData) {
   if (error) back(path, { error });
   revalidatePath("/sales-orders");
   redirect(`/sales-orders?id=${id}&notice=${encodeURIComponent("Sales order updated")}`);
+}
+
+/** Change an open purchase order: party, broker, dates, remark, quantities, vehicles and rates. */
+export async function editPurchaseOrder(fd: FormData) {
+  const id = str(fd, "id");
+  const path = `/purchase-orders/${id}/edit`;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(str(fd, "lines_json") || "[]");
+  } catch {
+    back(path, { error: "Could not read order lines" });
+  }
+  const parsed = z.array(Line.extend({ id: z.guid().optional() })).min(1).safeParse(raw);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    back(path, { error: `Line ${Number(issue?.path[0] ?? 0) + 1}: ${issue?.message}` });
+  }
+  const supabase = await createClient();
+  let party = str(fd, "party_id");
+  if (party === NEW_PARTY) party = await newPartyId(supabase, "purchase", fd, path);
+  const { error } = await supabase.rpc("edit_purchase_order", {
+    p_id: id,
+    p: { supplier_id: party, broker_id: str(fd, "broker_id"), order_date: str(fd, "order_date"), expected_by: str(fd, "due"), notes: str(fd, "notes") },
+    p_lines: parsed.data,
+  });
+  if (error) back(path, { error });
+  revalidatePath("/purchase-orders");
+  revalidatePath("/dashboard");
+  redirect(`/purchase-orders?id=${id}&notice=${encodeURIComponent("Purchase order updated. Slips already made keep their rate.")}`);
+}
+
+/** A truck cut on the wrong PO: put it on another one. */
+export async function moveTruckPo(fd: FormData) {
+  const path = `/purchase-orders/${str(fd, "po_id")}/sauda`;
+  const to = optStr(fd, "to_line");
+  if (!to) back(path, { error: "Choose the correct PO" });
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("move_truck_po", { p_ticket: str(fd, "ticket_id"), p_from: str(fd, "from_line"), p_to: to });
+  if (error) back(path, { error });
+  for (const p of ["/purchase-orders", "/purchase-slips", "/accounts/sauda-approval", "/weighbridge", "/dashboard"]) revalidatePath(p);
+  back(path, { notice: `RST ${str(fd, "rst")} is moved to the other PO.` });
 }

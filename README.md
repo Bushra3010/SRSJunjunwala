@@ -113,6 +113,15 @@ Needs `supabase/apply_2026-12-27.sql` (after the 26 Dec file), run before the ne
 - **Party of the truck:** the PO list shows the party. After picking the PO the operator can enter a party when the PO has none, or another one than the PO's.
 - **Approval:** a PO / SO picked on the weighing screen also waits in Accounts → Sauda approval, where several are approved together. QC does not wait.
 
+## Notifications & Tasks (30 Dec 2026)
+
+Needs `supabase/apply_2026-12-30.sql` (after the 27 Dec file); until then the bell is not shown.
+
+- The bell at the top of every screen, and `/tasks`, show each person only what is theirs: tasks given to them by name, and work waiting for
+  their role (`my_inbox()`, worked out from the live records). Administrators and management also see what waits with the team.
+- Administrators, management, the QC head and the production manager give tasks. Whoever gave one is told when it is done.
+- The same file: an open PO can be edited (Purchase Orders → Edit PO), and a truck cut on the wrong PO moved from the sauda sheet (Change PO).
+
 ## Weighbridge machine push API
 
 The weighbridge software can push weighings straight to the ERP (`/api/weighbridge/v1/tickets`, `.../tickets/{id}`,

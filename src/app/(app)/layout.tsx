@@ -4,6 +4,7 @@ import { SetupRequired } from "@/components/setup-required";
 import { backendReady } from "@/lib/supabase/env";
 import { getSession } from "@/lib/auth";
 import { canOpen, ROLE_LABELS } from "@/lib/roles";
+import type { Inbox } from "@/lib/inbox";
 import { signOut } from "../login/actions";
 import { todayIST, date } from "@/lib/format";
 
@@ -42,10 +43,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     .map((s) => s[0]!.toUpperCase())
     .join("");
 
-  const { count: exceptionCount } = canOpen(profile, "weighbridge")
-    ? await supabase.from("weighbridge_tickets").select("id", { count: "exact", head: true }).in("status", ["exception", "duplicate"])
-    : { count: 0 };
-  const { data: transportOverdue } = canOpen(profile, "transport") ? await supabase.rpc("transport_overdue_count") : { data: 0 };
+  const [{ data: inbox }, { data: transportOverdue }] = await Promise.all([
+    supabase.rpc("my_inbox"),
+    canOpen(profile, "transport") ? supabase.rpc("transport_overdue_count") : Promise.resolve({ data: 0 }),
+  ]);
 
   return (
     <AppShell
@@ -54,7 +55,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       userName={profile.full_name || profile.email || ""}
       roleLabel={ROLE_LABELS[profile.role] + (profile.extra_roles.length ? ` +${profile.extra_roles.length}` : "")}
       initials={initials}
-      exceptionCount={exceptionCount ?? 0}
+      inbox={(inbox as Inbox | null) ?? null}
       transportOverdue={Number(transportOverdue ?? 0)}
       today={date(todayIST())}
       signOut={signOut}

@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { createBrowserClient } from "@supabase/ssr";
 
 /** Tables published to Supabase Realtime (see migrations 20261112000006 and 20261114000009). */
-const TABLES = ["weighbridge_tickets", "qc_inbound", "qc_outbound", "purchase_orders", "sales_orders", "stock_movements", "production_batches", "batch_events", "production_faults", "milling_stage_events"];
+const TABLES = ["weighbridge_tickets", "qc_inbound", "qc_outbound", "purchase_orders", "sales_orders", "stock_movements", "production_batches", "batch_events", "production_faults", "milling_stage_events", "tasks"];
 
 /**
  * Subscribes to database changes the signed-in user is allowed to see (RLS applies)

@@ -2400,6 +2400,111 @@ async function main() {
     if (so) check("the slip can show the order number", (await as(users.weighbridge_operator, (tx) => one(tx, "select public.weighment_slip_order($1) as o", [so.id]))).o.order_no === so.so_no);
   }
 
+  console.log("\nClient 30 Dec: notifications and tasks for the person concerned");
+  {
+    const inbox = async (u) => (await as(u, (tx) => one(tx, "select public.my_inbox() as j"))).j;
+    const keys = (j, mine = true) => j.work.filter((w) => w.mine === mine).map((w) => w.key);
+    const base = Object.fromEntries((await inbox(users.admin)).work.map((w) => [w.key, w.count]));
+    const cnt = async (u, k) => (await inbox(u)).work.find((w) => w.key === k)?.count ?? 0;
+    const tk = await as(users.weighbridge_operator, (tx) => one(tx, `insert into public.weighbridge_tickets (plant_id, rst, vehicle_no, direction, gross_kg, weighed_at)
+      values ($1, 99931, 'UP41TK0001', 'inbound', 15000, now()) returning id`, [PLANT]));
+    check("a truck just weighed is waiting for the weighbridge and for purchase QC", (await cnt(users.weighbridge_operator, "assign_sauda")) === (base.assign_sauda ?? 0) + 1
+      && (await cnt(users.weighbridge_operator, "second_weight")) === (base.second_weight ?? 0) + 1 && (await cnt(users.qc_unloading, "purchase_qc")) === (base.purchase_qc ?? 0) + 1);
+    const acc0 = await inbox(users.accountant), qc0 = await inbox(users.qc_unloading);
+    check("each person sees only their own work", !keys(acc0).includes("purchase_qc") && !keys(acc0).includes("assign_sauda") && keys(qc0).every((k) => k === "purchase_qc") && keys(qc0, false).length === 0, JSON.stringify([acc0.work, qc0.work]));
+    check("the administrator sees it as the team's, not as their own", keys(await inbox(users.admin), false).includes("purchase_qc"));
+    const pl = (await one(db, "select pl.id from public.po_lines pl join public.purchase_orders po on po.id = pl.po_id where po.status = 'open' limit 1")).id;
+    await as(users.weighbridge_operator, (tx) => tx.query("select public.set_ticket_saudas($1, null, null, $2::uuid[])", [tk.id, [pl]]));
+    check("sauda assigned: it moves to the accountant", (await cnt(users.accountant, "sauda_approval")) === (base.sauda_approval ?? 0) + 1 && (await cnt(users.weighbridge_operator, "assign_sauda")) === (base.assign_sauda ?? 0));
+
+    await expectError("an operator cannot give tasks", users.weighbridge_operator, (tx) => tx.query("select public.give_task($1, 'x')", [users.accountant]), /PERMISSION/);
+    check("…nor read the list of people", (await as(users.weighbridge_operator, (tx) => all(tx, "select * from public.task_people()"))).length === 0);
+    const id = (await as(users.management, (tx) => one(tx, "select public.give_task($1, ' Check dryer 2 ', null, current_date) as id", [users.drying_operator]))).id;
+    let mine = (await inbox(users.drying_operator)).tasks;
+    check("a task shows on the person's screen, as new", mine.length === 1 && mine[0].id === id && mine[0].title === "Check dryer 2" && mine[0].new);
+    check("…and on nobody else's", (await inbox(users.accountant)).tasks.length === 0 && (await as(users.accountant, (tx) => all(tx, "select * from public.tasks"))).length === 0);
+    await as(users.drying_operator, (tx) => tx.query("select public.tasks_seen()"));
+    check("…opened: no longer new, and the giver sees that", !(await inbox(users.drying_operator)).tasks[0].new && (await inbox(users.management)).given.find((g) => g.id === id)?.seen === true);
+    await expectError("another person cannot close it", users.accountant, (tx) => tx.query("select public.finish_task($1)", [id]), /not found/);
+    await expectError("the person cannot cancel it", users.drying_operator, (tx) => tx.query("select public.cancel_task($1)", [id]), /not found/);
+    const sly = await as(users.drying_operator, (tx) => tx.query("update public.tasks set title = 'x' where id = $1", [id])).catch(() => ({ affectedRows: 0 }));
+    check("…nor change it directly", (sly.affectedRows ?? 0) === 0 && (await one(db, "select title from public.tasks where id = $1", [id])).title === "Check dryer 2");
+    await as(users.drying_operator, (tx) => tx.query("select public.finish_task($1, 'All fine')", [id]));
+    const d = (await inbox(users.management)).done.find((x) => x.id === id);
+    check("done: off the person's list, and the giver is told", (await inbox(users.drying_operator)).tasks.length === 0 && d?.new === true && d.done_note === "All fine");
+    const id2 = (await as(users.qc_head, (tx) => one(tx, "select public.give_task($1, 'Second') as id", [users.qc_unloading]))).id;
+    await as(users.qc_head, (tx) => tx.query("select public.cancel_task($1)", [id2]));
+    check("a cancelled task disappears", (await inbox(users.qc_unloading)).tasks.length === 0);
+  }
+
+  console.log("\nClient 30 Dec: edit an open PO; a truck on the wrong PO is moved");
+  {
+    await db.query("update public.calc_settings set value = 0 where key in ('qc_waits_for_sauda', 'purchase_qc_approval')");
+    const v = (await one(db, "insert into public.varieties (code, name) values ('EDP', 'Paddy EDP') returning id")).id;
+    const ann = (await one(db, "select id from public.parties where name = 'Annapurna Trading Co'")).id;
+    const kav = (await one(db, "select id from public.parties where name = 'Kaveri Agro'")).id;
+    const [b1, b2] = [await one(db, "insert into public.brokers (name) values ('Edit One') returning id"), await one(db, "insert into public.brokers (name) values ('Edit Two') returning id")].map((x) => x.id);
+    const mk = (party, broker, line) => as(users.commercial, async (tx) => {
+      const p = await one(tx, "insert into public.purchase_orders (plant_id, supplier_id, broker_id) values ($1, $2, $3) returning id", [PLANT, party, broker]);
+      const l = await one(tx, "insert into public.po_lines (po_id, line_no, variety_id, ordered_kg, rate_per_qtl, vehicle_type, vehicle_count, kg_per_vehicle) values ($1, 1, $2, $3, $4, $5, $6, $7) returning id",
+        [p.id, v, line.kg ?? 1, line.rate, line.type ?? null, line.count ?? null, line.each ?? null]);
+      return { po: p.id, line: l.id };
+    });
+    const edit = (u, o, l, h = {}) => as(u, (tx) => tx.query("select public.edit_purchase_order($1, $2::jsonb, $3::jsonb)", [o.po, JSON.stringify({ supplier_id: ann, broker_id: b1, ...h }), JSON.stringify([{ id: o.line, variety_id: v, rate_per_qtl: 2325, ...l }])]));
+    const bal = (l) => one(db, "select ordered_kg::numeric as o, remaining_kg::numeric as r, vehicles_used as u, rate_per_qtl::numeric as rate from public.po_line_balances where po_line_id = $1", [l]);
+    const A = await mk(ann, b1, { rate: 2325, type: "trala", count: 1, each: 12000 });
+    await edit(users.commercial, A, { vehicle_type: "trala", vehicle_count: 1, kg_per_vehicle: 10000 }, { notes: "CD 1%" });
+    let r = await bal(A.line);
+    check("a PO of 120 q is made 100 q while it stays open", Number(r.o) === 10000 && (await one(db, "select status::text as s, notes from public.purchase_orders where id = $1", [A.po])).s === "open");
+    await expectError("the weighbridge operator cannot edit a PO", users.weighbridge_operator, (tx) => tx.query("select public.edit_purchase_order($1, '{}', '[]')", [A.po]), /PERMISSION/);
+    const W = await mk(ann, b1, { kg: 50000, rate: 2300 }), X = await mk(kav, b2, { kg: 60000, rate: 2400 });
+
+    const store = (await one(db, "select id from public.locations where active order by code limit 1")).id;
+    const truck = async (rst, line, approve) => {
+      const t = (await as(users.weighbridge_operator, (tx) => one(tx, `insert into public.weighbridge_tickets (plant_id, rst, vehicle_no, direction, gross_kg, tare_kg, weighed_at)
+        values ($1, $2, $3, 'inbound', 15000, 5000, now()) returning id`, [PLANT, rst, `UP41EP${rst}`]))).id;
+      const o = await one(db, "select po.supplier_id, po.broker_id from public.po_lines l join public.purchase_orders po on po.id = l.po_id where l.id = $1", [line]);
+      await as(users.weighbridge_operator, (tx) => tx.query("select public.set_ticket_saudas($1, $2, $3, $4::uuid[])", [t, o.supplier_id, o.broker_id, [line]]));
+      if (approve) {
+        const q = await as(users.qc_unloading, async (tx) => {
+          const x = (await one(tx, "select public.start_qc_inbound($1) as id", [t])).id;
+          await tx.query("update public.qc_inbound set location_id = $2 where id = $1", [x, store]);
+          await tx.query("insert into public.qc_inbound_lines (qc_id, line_no, variety_id, moisture_pct, sacks_received, returned_sacks, rejected_bags) values ($1, 1, $2, 13, 200, 0, 0)", [x, v]);
+          await tx.query("select public.submit_qc_inbound($1)", [x]);
+          return x;
+        });
+        await as(users.accountant, (tx) => tx.query("select public.approve_ticket_sauda($1, $2)", [t, line]));
+        check("(truck posted on its PO)", (await one(db, "select status::text as s from public.qc_inbound where id = $1", [q])).s === "posted");
+      }
+      return t;
+    };
+    const tk = (id) => one(db, "select po_line_id, party_id, broker_id, sauda_approved_at from public.weighbridge_tickets where id = $1", [id]);
+    const move = (u, t, a, b) => as(u, (tx) => tx.query("select public.move_truck_po($1, $2, $3)", [t, a, b]));
+
+    const t1 = await truck(99941, W.line, false);
+    await move(users.management, t1, W.line, X.line);
+    let k1 = await tk(t1);
+    check("a truck not posted yet moves, with the new PO's party and broker, and still waits for approval", k1.po_line_id === X.line && k1.party_id === kav && k1.broker_id === b2 && k1.sauda_approved_at === null, JSON.stringify(k1));
+
+    const t2 = await truck(99942, W.line, true);
+    r = await bal(W.line);
+    check("the posted truck is off its PO", Number(r.r) < 50000, JSON.stringify(r));
+    const taken = 50000 - Number(r.r);
+    await expectError("a PO is not made smaller than what trucks took", users.commercial, (tx) => tx.query("select public.edit_purchase_order($1, '{}', $2::jsonb)", [W.po, JSON.stringify([{ id: W.line, variety_id: v, ordered_kg: 5000 }])]), /already taken off/);
+    await edit(users.commercial, W, { ordered_kg: taken, rate_per_qtl: 2300 });
+    check("…but down to that is fine", Number((await bal(W.line)).r) === 0);
+    await expectError("a line with trucks is not removed", users.commercial, (tx) => tx.query("select public.edit_purchase_order($1, '{}', $2::jsonb)", [W.po, JSON.stringify([{ variety_id: v, ordered_kg: 5000 }])]), /cannot be removed/);
+    const b4 = await one(db, "select * from public.purchase_slips where ticket_id = $1", [t2]);
+    await expectError("management cannot move a posted truck (it changes the payment)", users.management, (tx) => tx.query("select public.move_truck_po($1, $2, $3)", [t2, W.line, X.line]), /PERMISSION/);
+    await move(users.admin, t2, W.line, X.line);
+    const sl = await one(db, "select * from public.purchase_slips where ticket_id = $1", [t2]);
+    check("a posted truck moves: the first PO gets it back, the other goes down", Number((await bal(W.line)).r) === taken && Number((await bal(X.line)).r) === 60000 - taken);
+    check("…its slip has the new rate, party and broker", Number(b4.rate_per_qtl) === 2300 && Number(sl.rate_per_qtl) === 2400 && sl.party_id === kav && sl.broker_id === b2 && Number(sl.amount) > Number(b4.amount), JSON.stringify([b4.rate_per_qtl, sl.rate_per_qtl, sl.amount]));
+    await expectError("a truck moved meanwhile is not moved again unseen", users.admin, (tx) => tx.query("select public.move_truck_po($1, $2, $3)", [t2, W.line, X.line]), /changed meanwhile/);
+    await as(users.commercial, (tx) => tx.query("update public.purchase_orders set status = 'closed', status_reason = 'x' where id = $1", [A.po]));
+    await expectError("a closed PO is not edited", users.commercial, (tx) => tx.query("select public.edit_purchase_order($1, '{}', '[{}]')", [A.po]), /Only an open one/);
+  }
+
   console.log("\nGo-live clean-up script (supabase/cleanup_2026-12-20_clear_truck_data.sql)");
   {
     // The test data has production made from truck paddy; the script refuses that, so check the refusal first.

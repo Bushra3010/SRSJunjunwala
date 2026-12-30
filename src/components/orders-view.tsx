@@ -229,6 +229,11 @@ async function OrderDetail({ kind, id, canEdit }: { kind: Kind; id: string; canE
                 Sauda sheet
               </Link>
             )}
+            {kind === "purchase" && canEdit && o.status === "open" && (
+              <Link href={`/purchase-orders/${id}/edit`} className="btn-primary py-1 text-xs">
+                Edit PO
+              </Link>
+            )}
             {kind === "sales" && isAdmin && (
               <Link href={`/sales-orders/${id}/edit`} className="btn-secondary py-1 text-xs">
                 Edit (admin)

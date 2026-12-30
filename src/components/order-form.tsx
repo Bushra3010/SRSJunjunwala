@@ -36,15 +36,15 @@ export type SaudaTerms = {
 };
 export type OrderInitial = SaudaTerms & {
   id: string;
-  party_id: string;
+  party_id: string | null;
   broker_id?: string | null;
   order_date: string | null;
   due: string | null;
   notes: string | null;
-  lines: { id: string; variety_id: string; ordered_kg: number; rate_per_qtl: number | null }[];
+  lines: { id: string; variety_id: string; ordered_kg: number; rate_per_qtl: number | null; vehicle_type?: string | null; vehicle_count?: number | null; kg_per_vehicle?: number | null }[];
 };
 
-/** Create form shared by purchase and sales orders; with `initial`, the admin's edit form for a sales order. */
+/** Create form shared by purchase and sales orders; with `initial`, the edit form of one already made. */
 export function OrderForm({
   kind,
   parties,
@@ -68,7 +68,8 @@ export function OrderForm({
 }) {
   const [lines, setLines] = useState<Line[]>(
     initial?.lines.length
-      ? initial.lines.map((l) => ({ ...blank(), id: l.id, variety_id: l.variety_id, ordered_q: String(Number(l.ordered_kg) / 100), rate_per_qtl: l.rate_per_qtl == null ? "" : String(l.rate_per_qtl) }))
+      ? initial.lines.map((l) => ({ ...blank(), id: l.id, variety_id: l.variety_id, ordered_q: String(Number(l.ordered_kg) / 100), rate_per_qtl: l.rate_per_qtl == null ? "" : String(l.rate_per_qtl),
+          ...(l.vehicle_type ? { by: "vehicle" as const, vehicle_type: l.vehicle_type, vehicle_count: String(l.vehicle_count ?? ""), q_per_vehicle: String(Number(l.kg_per_vehicle) / 100) } : {}) }))
       : prefill?.lines?.length
         ? prefill.lines.map((l) => ({ ...blank(), variety_id: l.variety_id, ordered_q: l.ordered_kg ? String(Number(l.ordered_kg) / 100) : "", rate_per_qtl: l.rate_per_qtl == null ? "" : String(l.rate_per_qtl) }))
         : [blank()],
@@ -82,6 +83,7 @@ export function OrderForm({
   const payload = lines.map((l) =>
     l.by === "vehicle"
       ? {
+          ...(l.id ? { id: l.id } : {}),
           variety_id: l.variety_id,
           ordered_kg: Math.round(lineQ(l) * 10000) / 100,
           rate_per_qtl: l.rate_per_qtl,

@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { requireModule } from "@/lib/auth";
-import { Card, PageHeader } from "@/components/ui";
+import { hasRole, requireModule } from "@/lib/auth";
+import { MoveTruck, type PoChoice } from "@/components/move-truck";
+import { ACCOUNT_EDITORS, ORDER_EDITORS, SAUDA_APPROVERS } from "@/lib/roles";
+import { Card, Flash, PageHeader } from "@/components/ui";
 import { date } from "@/lib/format";
 
 const KIND: Record<string, string> = { pickup: "Pickup", trali: "Trali", trala: "Trala", truck: "Truck" };
@@ -11,16 +13,17 @@ const q = (kg: number) => (kg / 100).toLocaleString("en-IN", { maximumFractionDi
  * One sauda (purchase order) in the client's sauda sheet format, with every vehicle that has
  * come against it and how much each took off the sauda.
  */
-export default async function SaudaSheetPage({ params }: { params: Promise<{ id: string }> }) {
-  const { supabase } = await requireModule("purchase-orders");
+export default async function SaudaSheetPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; notice?: string }> }) {
+  const { supabase, profile } = await requireModule("purchase-orders");
   const { id } = await params;
+  const sp = await searchParams;
   const { data: po } = await supabase
     .from("purchase_orders")
-    .select("id, po_no, order_date, status, notes, parties(name), brokers(name), po_lines(id, line_no, ordered_kg, rate_per_qtl, vehicle_type, vehicle_count, varieties(name))")
+    .select("id, po_no, order_date, status, notes, parties(name), brokers(name), po_lines(id, line_no, variety_id, ordered_kg, rate_per_qtl, vehicle_type, vehicle_count, varieties(name))")
     .eq("id", id)
     .maybeSingle();
   if (!po) notFound();
-  type L = { id: string; line_no: number; ordered_kg: number; rate_per_qtl: number | null; vehicle_type: string | null; vehicle_count: number | null; varieties: { name: string } | null };
+  type L = { id: string; line_no: number; variety_id: string; ordered_kg: number; rate_per_qtl: number | null; vehicle_type: string | null; vehicle_count: number | null; varieties: { name: string } | null };
   const lines = ((po.po_lines ?? []) as unknown as L[]).sort((a, b) => a.line_no - b.line_no);
   const lineIds = lines.map((l) => l.id);
   const ordered = lines.reduce((s, l) => s + Number(l.ordered_kg), 0);
@@ -29,13 +32,13 @@ export default async function SaudaSheetPage({ params }: { params: Promise<{ id:
   const rates = [...new Set(lines.map((l) => l.rate_per_qtl).filter((r) => r != null))].join(" / ");
 
   // Every truck linked to this sauda at the weighbridge.
-  type T = { id: string; rst: number; vehicle_no: string; vehicle_type: string | null; weighed_at: string; net_kg: number | null; status: string; po_line_ids: string[] | null };
+  type T = { id: string; rst: number; vehicle_no: string; vehicle_type: string | null; weighed_at: string; net_kg: number | null; status: string; po_line_id: string | null; po_line_ids: string[] | null };
   let trucks: T[] = [];
   if (lineIds.length) {
     const ids = lineIds.join(",");
     const { data } = await supabase
       .from("weighbridge_tickets")
-      .select("id, rst, vehicle_no, vehicle_type, weighed_at, net_kg, status, po_line_ids")
+      .select("id, rst, vehicle_no, vehicle_type, weighed_at, net_kg, status, po_line_id, po_line_ids")
       .or(`po_line_id.in.(${ids}),po_line_ids.ov.{${ids}}`)
       .neq("status", "duplicate")
       .order("weighed_at");
@@ -56,6 +59,19 @@ export default async function SaudaSheetPage({ params }: { params: Promise<{ id:
       }
     }
   }
+
+  // A truck on the wrong PO: who may move it, and to which open POs. Once posted it changes the slip, so accounts only.
+  const canMove = hasRole(profile, SAUDA_APPROVERS);
+  const canMovePosted = hasRole(profile, ACCOUNT_EDITORS);
+  const { data: open } = canMove && trucks.length ? await supabase.rpc("weighbridge_open_saudas", { p_direction: "inbound" }) : { data: [] };
+  const choices = (open ?? []) as PoChoice[];
+  const move = (t: T) => {
+    if (!canMove || ["cancelled", "exception"].includes(t.status) || (t.status === "posted" && !canMovePosted)) return null;
+    if ((t.po_line_ids?.length ?? 0) > 1) return <span className="text-[11px] text-muted">{t.status === "posted" ? "Change on its slip" : "Change in Assign sauda"}</span>;
+    const line = lines.find((l) => l.id === t.po_line_id);
+    if (!line) return null;
+    return <MoveTruck poId={id} ticketId={t.id} rst={t.rst} fromLine={line.id} posted={t.status === "posted"} choices={choices.filter((c) => c.variety_id === line.variety_id && c.line_id !== line.id)} />;
+  };
   const takenTotal = [...taken.values()].reduce((s, v) => s + v, 0);
 
   const th = "border border-slate-400 px-2 py-1 text-center font-bold";
@@ -67,11 +83,19 @@ export default async function SaudaSheetPage({ params }: { params: Promise<{ id:
         title={`Sauda ${po.po_no}`}
         crumbs={[{ label: "Purchase Orders", href: "/purchase-orders" }, { label: po.po_no }]}
         actions={
-          <Link href={`/purchase-orders?id=${po.id}`} className="btn-secondary">
-            Open PO
-          </Link>
+          <span className="flex gap-2">
+            {po.status === "open" && hasRole(profile, ORDER_EDITORS) && (
+              <Link href={`/purchase-orders/${po.id}/edit`} className="btn-primary">
+                Edit PO
+              </Link>
+            )}
+            <Link href={`/purchase-orders?id=${po.id}`} className="btn-secondary">
+              Open PO
+            </Link>
+          </span>
         }
       />
+      <Flash error={sp.error} notice={sp.notice} />
       <Card className="max-w-5xl">
         <div className="space-y-6 overflow-x-auto p-4">
           <table className="w-full min-w-[720px] border-collapse text-[13px] text-ink">
@@ -114,7 +138,7 @@ export default async function SaudaSheetPage({ params }: { params: Promise<{ id:
           <table className="w-full min-w-[720px] border-collapse text-[13px] text-ink">
             <thead>
               <tr>
-                <th colSpan={7} className="border border-slate-400 py-1.5 text-center text-sm font-bold uppercase">Vehicles taken off this sauda</th>
+                <th colSpan={canMove ? 8 : 7} className="border border-slate-400 py-1.5 text-center text-sm font-bold uppercase">Vehicles taken off this sauda</th>
               </tr>
               <tr className="bg-slate-50">
                 <th className={th}>S.NO.</th>
@@ -124,12 +148,13 @@ export default async function SaudaSheetPage({ params }: { params: Promise<{ id:
                 <th className={th}>TYPE</th>
                 <th className={th}>QTL</th>
                 <th className={th}>STATUS</th>
+                {canMove && <th className={th}>EDIT</th>}
               </tr>
             </thead>
             <tbody>
               {trucks.length === 0 && (
                 <tr>
-                  <td colSpan={7} className={`${td} text-muted`}>No vehicle has come against this sauda yet.</td>
+                  <td colSpan={canMove ? 8 : 7} className={`${td} text-muted`}>No vehicle has come against this sauda yet.</td>
                 </tr>
               )}
               {trucks.map((t, i) => {
@@ -147,18 +172,19 @@ export default async function SaudaSheetPage({ params }: { params: Promise<{ id:
                       {shared && <span className="block text-[11px] text-muted">truck split over saudas</span>}
                     </td>
                     <td className={td}>{kg != null ? "Taken off" : t.status.replaceAll("_", " ")}</td>
+                    {canMove && <td className={td}>{move(t)}</td>}
                   </tr>
                 );
               })}
               <tr>
                 <td colSpan={5} className={`${th} text-left`}>TOTAL TAKEN OFF</td>
                 <td className={`${th} underline tabular-nums`}>{q(takenTotal)}</td>
-                <td className={th} />
+                <td className={th} colSpan={canMove ? 2 : 1} />
               </tr>
               <tr>
                 <td colSpan={5} className={`${th} text-left`}>BALANCE (of {q(ordered)} q)</td>
                 <td className={`${th} tabular-nums ${ordered - takenTotal < 0 ? "text-red-700" : ""}`}>{q(ordered - takenTotal)}</td>
-                <td className={th} />
+                <td className={th} colSpan={canMove ? 2 : 1} />
               </tr>
             </tbody>
           </table>

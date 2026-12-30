@@ -1,3 +1,4 @@
+import { InboxLink } from "@/components/inbox-link";
 import Image from "next/image";
 import Link from "next/link";
 import { ArrowLeft, House, Search, Truck } from "lucide-react";
@@ -267,6 +268,7 @@ export default async function SalesQcPage({ searchParams }: { searchParams: Prom
               <Clock />
             </span>
             <OnlineStatus />
+            <InboxLink />
             <Link href="/qc" className="inline-flex items-center gap-1 rounded-full border border-[#d7dde8] bg-white px-2.5 py-1 text-[12px] font-bold text-[#334155]">
               <House className="size-3.5" /> ERP
             </Link>

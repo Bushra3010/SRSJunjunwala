@@ -7,7 +7,6 @@ import { useEffect, useRef, useState } from "react";
 import clsx from "clsx";
 import {
   BarChart3,
-  Bell,
   Boxes,
   CalendarDays,
   ChevronDown,
@@ -32,6 +31,8 @@ import {
   X,
 } from "lucide-react";
 import { canOpen, type Access, type NavKey } from "@/lib/roles";
+import { InboxBell } from "@/components/inbox-bell";
+import type { Inbox } from "@/lib/inbox";
 import { LiveRefresh } from "@/components/live-refresh";
 import { RunningWeight } from "@/components/running-weight";
 
@@ -165,7 +166,7 @@ export function AppShell({
   userName,
   roleLabel,
   initials,
-  exceptionCount,
+  inbox,
   transportOverdue = 0,
   today,
   signOut,
@@ -176,7 +177,8 @@ export function AppShell({
   userName: string;
   roleLabel: string;
   initials: string;
-  exceptionCount: number;
+  /** Null until the tasks are in the database. */
+  inbox: Inbox | null;
   /** Outbound trucks past their expected date and not marked unloaded. */
   transportOverdue?: number;
   today: string;
@@ -365,14 +367,7 @@ export function AppShell({
             <span className="hidden items-center gap-1.5 rounded-md border border-[#e3d3a8] bg-white/70 px-2.5 py-1.5 text-xs font-semibold text-[#14532d] xl:inline-flex">
               <CalendarDays className="size-3.5" /> {today}
             </span>
-            {canOpen(access, "weighbridge") && (
-              <Link href="/weighbridge?tab=exceptions" className="relative grid size-9 place-items-center rounded-md border border-[#e3d3a8] bg-white/70 text-[#1f6b32] hover:border-[#c08a24] hover:text-[#c08a24]" aria-label={`${exceptionCount} ticket exceptions`}>
-                <Bell className="size-4" />
-                {exceptionCount > 0 && (
-                  <span className="absolute -top-1.5 -right-1.5 grid min-w-4 place-items-center rounded-full bg-[#c08a24] px-1 text-[10px] font-bold text-white ring-2 ring-[#fbf6e8]">{exceptionCount}</span>
-                )}
-              </Link>
-            )}
+            {inbox && <InboxBell inbox={inbox} access={access} />}
             {canOpen(access, "transport") && transportOverdue > 0 && (
               <Link
                 href="/transport?tab=overdue"
