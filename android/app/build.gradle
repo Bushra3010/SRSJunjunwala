@@ -1,0 +1,46 @@
+plugins { id "com.android.application" }
+
+// The signing key lives outside the repository. Without it the release build is unsigned.
+def keyFile = file(System.getenv("SRS_KEY_PROPERTIES") ?: "${rootDir}/../../SRS-app-key/keystore.properties")
+def keyProps = new Properties()
+if (keyFile.exists()) keyFile.withInputStream { keyProps.load(it) }
+
+android {
+    namespace = "com.srsoverseas.erp"
+    compileSdk = 36
+    defaultConfig {
+        applicationId = "com.srsoverseas.erp"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 1
+        versionName = "1.0"
+        buildConfigField "String", "HOME", '"https://srs-factory-erp.srs-factory-erp.workers.dev/"'
+    }
+    buildFeatures { buildConfig = true }
+    signingConfigs {
+        if (keyFile.exists()) {
+            release {
+                storeFile = file(keyProps["storeFile"])
+                storePassword = keyProps["storePassword"]
+                keyAlias = keyProps["keyAlias"]
+                keyPassword = keyProps["keyPassword"]
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled = true
+            shrinkResources = true
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+            if (keyFile.exists()) signingConfig = signingConfigs.release
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation "androidx.webkit:webkit:1.14.0"
+}

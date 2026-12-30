@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SRS ERP</string>
+    <string name="offline_title">No internet connection\nइंटरनेट नहीं है</string>
+    <string name="offline_text">The screen opens by itself when the internet is back.\nइंटरनेट आते ही स्क्रीन अपने आप खुल जाएगी।</string>
+    <string name="retry">Try again</string>
+    <string name="saved">Saved in Downloads</string>
+    <string name="open">Open</string>
+    <string name="share">Share</string>
+    <string name="close">Close</string>
+    <string name="save_failed">The file could not be saved</string>
+    <string name="no_app">No app on this phone can open this</string>
+    <string name="mic_needed">Allow the microphone to record a voice note</string>
+</resources>

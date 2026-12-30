@@ -139,3 +139,10 @@ srs.overseas.up@gmail.com: **https://srs-factory-erp.srs-factory-erp.workers.dev
   `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` (+ optional WhatsApp / weighbridge ones).
   `NEXT_PUBLIC_*` values are also read from `.env.local` at build time.
 - Worker size is about 2.5 MB compressed; the free plan allows 3 MB, the $5/month plan 10 MB.
+
+## Android app
+
+`android/` is the phone app (`com.srsoverseas.erp`): it shows the live site, and adds printing, saving files to Downloads, the microphone for voice notes, opening WhatsApp, and a message when there is no internet. Changes to the website show in the app without a new APK.
+
+- Build: `cd android && ANDROID_HOME=~/Library/Android/sdk ANDROID_SDK_ROOT=~/Library/Android/sdk ./gradlew assembleRelease` → `app/build/outputs/apk/release/app-release.apk`. Raise `versionCode` in `app/build.gradle` for every new release.
+- The signing key is outside the repository, in `../SRS-app-key/` (key file and `keystore.properties`). Keep a backup: updates to an installed app must be signed with the same key.
